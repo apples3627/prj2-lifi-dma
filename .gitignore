@@ -1,0 +1,17 @@
+.DS_Store
+.venv/
+.deps/
+build/
+__pycache__/
+*.pyc
+reports/
+tests/
+*.log
+*.elf
+*.bin
+*.hex
+*.map
+.env
+.env.*
+*.pem
+*.key
