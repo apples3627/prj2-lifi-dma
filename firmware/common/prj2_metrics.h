@@ -8,10 +8,14 @@
 typedef enum { PRJ2_IRQ = 0, PRJ2_DMA = 1 } prj2_mode_t;
 
 /* Functions are single-owner. Snapshot shared ISR counters atomically first. */
-typedef struct { uint32_t idle_loops, elapsed_cycles; } prj2_cpu_window_t;
-typedef struct { bool valid; uint16_t busy_permille; } prj2_cpu_result_t;
-prj2_cpu_result_t prj2_cpu_estimate(prj2_cpu_window_t baseline,
-                                     prj2_cpu_window_t measured);
+typedef struct {
+    uint32_t idle_loops, elapsed_cycles;
+} prj2_cpu_window_t;
+typedef struct {
+    bool valid;
+    uint16_t busy_permille;
+} prj2_cpu_result_t;
+prj2_cpu_result_t prj2_cpu_estimate(prj2_cpu_window_t baseline, prj2_cpu_window_t measured);
 
 /* Integer sufficient statistics; host calculates sqrt and units.
  * Up to 64000 periods/window, period<=65535 and 1<=nominal<=65535 ticks.
@@ -24,8 +28,7 @@ typedef struct {
     bool valid;
 } prj2_period_stats_t;
 void prj2_period_reset(prj2_period_stats_t *s);
-void prj2_period_add(prj2_period_stats_t *s, uint32_t period_ticks,
-                     uint32_t nominal_ticks);
+void prj2_period_add(prj2_period_stats_t *s, uint32_t period_ticks, uint32_t nominal_ticks);
 
 typedef struct {
     bool valid;
@@ -33,8 +36,8 @@ typedef struct {
     uint32_t acquisition_missing, consumer_missing;
 } prj2_sample_loss_t;
 /* Same completed trigger interval; drained ADC; no incomplete final sample. */
-prj2_sample_loss_t prj2_sample_loss(uint32_t expected, uint32_t retrieved,
-                                  uint32_t consumed, bool count_trustworthy);
+prj2_sample_loss_t prj2_sample_loss(uint32_t expected, uint32_t retrieved, uint32_t consumed,
+                                    bool count_trustworthy);
 
 typedef struct {
     uint16_t capacity, remaining;
@@ -45,11 +48,9 @@ typedef struct {
  * complete circular lap, with one-sample margin. Never infer laps from HT/TC.
  * CNDTR and cycles must be sampled together by a single owner; no IRQ nesting.
  * Reset total every window/epoch so total cannot wrap. */
-bool prj2_dma_cursor_init(prj2_dma_cursor_t *s, uint16_t capacity,
-                           uint16_t remaining, uint32_t now_cycles,
-                           uint32_t cycles_per_sample);
-void prj2_dma_cursor_observe(prj2_dma_cursor_t *s, uint16_t remaining,
-                             uint32_t now_cycles);
+bool prj2_dma_cursor_init(prj2_dma_cursor_t *s, uint16_t capacity, uint16_t remaining,
+                          uint32_t now_cycles, uint32_t cycles_per_sample);
+void prj2_dma_cursor_observe(prj2_dma_cursor_t *s, uint16_t remaining, uint32_t now_cycles);
 
 typedef struct {
     uint32_t next;
@@ -67,8 +68,8 @@ void prj2_ber_reset(prj2_ber_t *s);
 /* Caller resolves run/epoch/optical_seq and equal length before aligned=true.
  * Missing frames are counted at TX_DONE/deadline, never passed as zero bytes.
  * Call once per optical frame after de-duplication. CRC-bad payloads count. */
-void prj2_ber_add(prj2_ber_t *s, const uint8_t *expected, const uint8_t *received,
-                  size_t n, bool aligned, bool crc_ok);
+void prj2_ber_add(prj2_ber_t *s, const uint8_t *expected, const uint8_t *received, size_t n,
+                  bool aligned, bool crc_ok);
 
 uint8_t prj2_crc8(const uint8_t *data, size_t n);
 uint16_t prj2_crc16(const uint8_t *data, size_t n);

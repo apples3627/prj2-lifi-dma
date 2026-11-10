@@ -1,0 +1,75 @@
+# PC dashboard와 자동 보고서
+
+## 설치와 실행
+
+Python3.12 환경에서:
+
+```sh
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r pc/requirements.txt
+python -m pc.dashboard --list-ports
+python -m pc.dashboard --port /dev/cu.usbmodemXXXX --baud 500000 --no-auto
+```
+
+처음에는 `--no-auto`로 배선을 확인한다. 네 노드의 HELLO가 도착하면 현재 PC run을 연결하기 위해 DMA mode command를 한 번 보낸다. CPU 지표는 기준 보정 전에는 N/A다. 정상 배선 후 `--no-auto`를 빼고 실행하면 시작 시 자동 비교를 수행한다. Windows 포트 예시는 `--port COM5`다.
+
+## 화면
+
+-256점 시간 파형: 연속 ADC snapshot, Fs64kHz.
+-256점 FFT:0~32kHz,250Hz 간격, firmware의 Hann/DFT/N 스케일.
+-분석 노드 BER 추이, 비교 bit 수, 오류 수, 누락, 정렬 coverage, 오류0일 때95%상한3/N.
+-복원 payload의 seq/CRC/hex. PRBS 시험과 일반 센서 payload를 구분한다.
+-노드별 CPU idle 추정 게이지, ADC acquisition/consumer 누락률, 별도 trigger 지터 진단.
+-모드·속도·적응 제어, 자동 시험, 중단/저장, CPU 보정, 지터 진단.
+
+모드 요청은 #3의 APPLIED ACK가 있어야 완료다. #1/#2 ACK나 다른 run/epoch의 ACK를 완료로 처리하지 않는다. 제어는 하나씩 전송하며 최대3회 같은 command ID로 재시도한다. 자동 시험 중 수동 변경은 기존 시험을 canceled/partial로 저장한다. #3 B1 짧게는 firmware mode 전환, 길게는 연결된 PC 자동시험 시작/취소 요청이다.
+
+## 자동 비교 순서
+
+1.네 HELLO와72/16MHz clock 확인. 누락이면 시험을 시작하지 않는다.
+2.세 보드 idle baseline 보정, AMC OFF, PRBS ON.
+3.Low/Mid/High 각 속도에서 ABBA 또는 BAAB 순서. seed와 순서를 manifest에 기록한다.
+4.각 구간 settle0.5s, 측정5s. settle에 걸친 첫1초 CPU report는 comparison에서 제외한다.
+5.STOP→1.2s tail wait→최종 BER/missing 수집→별도20ms trigger 진단.
+6.12개 구간 이후 baseline 재보정. 처음/끝 차이가2%를 넘거나 유효 node CPU window가 빠지면 실패/부분 보고서로 표시한다.
+7.PRBS OFF, DMA ON, AMC ON으로 돌아가고 보고서를 저장한다.
+
+초기 설계의75~90초보다 tail wait/재보정/ACK 경계가 추가되어 **약100~125초**를 예상한다. 센서·명령 응답 상태에 따라 달라진다.5분 발표에서는 약2분 자동 비교 후 모드/빛 차단/주변광 변화를 시연하는 구성이 가능하다.
+
+## 보고서
+
+`reports/<run_id>-<한국시간>/` 아래:
+
+- `manifest.json`: source가 SERIAL HARDWARE인지 SIMULATED인지, 성공/실패/부분 상태, seed, 계획, baseline drift, parser/누락 정보.
+- `windows.csv`: 모든 phase와 validity를 포함한 수치.
+- `diagnostics.csv`: trigger capture 진단.
+- `optical_summary.csv`: 분석 노드 BER/누락 결과.
+- `comparison.png`: CPU, BER, wireless loss, acquisition loss, consumer loss, trigger 지터.
+- `report.html`: 표와 그래프.
+
+CPU 그래프는 measurement phase만 쓴다. raw CSV에는 startup/transition/tail도 남겨 검토할 수 있다. ADC/BER counter는 epoch 누적값이며, CPU는1초 window 값이다. N/A/invalid를0으로 대체하지 않는다. BER는 정렬된 payload에 대한 조건부 값이므로 missing/coverage를 함께 봐야 한다.
+
+## 하드웨어 없는 검사
+
+```sh
+python -m pc.dashboard --simulate --duration 5
+python -m pc.dashboard --simulate --headless --fast-auto
+```
+
+`--simulate`는 합성 데이터가 실제 encoder/parser/ACK/보고서 경로를 통과하는 검사다. 실제 성능이 아니며 화면과 파일에 표시된다. `--fast-auto`는 합성 시험에만 허용하고 비교 시간을 줄여 전체 상태기계를 검사한다.실물 시리얼에는 사용할 수 없다.
+
+실제 연결도 화면 없이 기록 가능하다:
+
+```sh
+python -m pc.dashboard --headless --port /dev/cu.usbmodemXXXX
+```
+
+`--duration 30`을 붙이면30초에 종료하며 미완료 시험은 partial/canceled로 저장한다. 실제 자동 시험을 끝내려면 duration을 충분히 두거나 생략한다.
+
+## 운영 제한
+
+- 전기/광학 특성은 소프트웨어 시뮬레이션으로 검증되지 않는다.
+- 통신이 끊어지거나 잘못된 ACK/조각이 오면 결과를 성공으로 만들지 않는다.
+- 화면을 닫는 것만으로 광원 전원이 물리적으로 꺼지는 것은 아니다. 종료 전 중단 버튼으로 제어 요청하고 필요하면 광원 전원을 분리한다.
+- 데이터가 오래 쌓이면 window history는최대20,000개로 제한하고 잘린 수를 manifest에 남긴다.

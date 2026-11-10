@@ -15,7 +15,7 @@ typedef struct {
 /* Exclusive ownership: resets/reconfigures SysTick and DWT CYCCNT.
  * Call once at startup before any application timing uses either counter. */
 bool prj2_probe_init(uint32_t core_hz);
-void prj2_probe_idle_once(void); /* same noinline call in calibration and A/B */
+void prj2_probe_idle_once(void);    /* same noinline call in calibration and A/B */
 void prj2_probe_systick_hook(void); /* call once from real SysTick_Handler */
 prj2_probe_snapshot_t prj2_probe_snapshot(void);
 
@@ -31,8 +31,7 @@ void prj2_rx_trigger_counter_stop(void); /* first stop producer and drain ADC */
  * count must be even; buffer must outlive DMA and be 2-byte aligned.
  * bool return rejects bad args or an active TIM3 RX trigger.
  * This helper is for RX, not TX multi-channel scan initialization. */
-bool prj2_rx_adc_mover_config(prj2_mode_t mode, volatile uint16_t *buffer,
-                              uint16_t count);
+bool prj2_rx_adc_mover_config(prj2_mode_t mode, volatile uint16_t *buffer, uint16_t count);
 
 /* Diagnostic only: TIM3_CH1 PA6 -> PB7 TIM4_CH2 jumper required.
  * Captures EVERY rising trigger edge at 72MHz; capture ISR overhead is high.

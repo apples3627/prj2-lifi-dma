@@ -16,3 +16,17 @@ Step1/2의 wire 규격을 구현한다. 이 파일은 세 펌웨어/PC 사이의
 - CREDIT payload `<BBHI`: stream_type,reserved,credit_frames,last_accepted_seq. credit는 교환마다 새 절대 잔여 허용량(중복 합산 금지), ACK 대상으로TX_REFERENCE seq를 지정한다.
 - default: DMA,Low,AMC off until system ready; ADC64k, PC500k, SPI562.5k, UART1M. #3 button toggles through same coordinator. no HAL/LL/Arduino core.
 - Runtime reports/빌드산출물/테스트 fixture는 GitHub에 추적하지 않는다. 실행 소스·빌드/설치도구·사용문서만 추적한다.
+
+## 구현 확정 사항 (설계 초안보다 우선)
+
+- #3 SPI 송신 DMA 요청원은 TIM3_UP이며 목적지는 SPI1_DR.40µs마다1byte를 clock한다. byte 내부 SCK562.5kHz, byte 간 여유약25.78µs. DMA OFF도 같은TIM3주기의 ISR. SPI1 RX는 DMA1ch2, 송신은ch3. #3 LDR는TIM4_CC4,100Hz.
+- METRICS는 fragment0 payload68B, fragment1 payload88B를 기본 사용한다.104B로 zero-pad한 payload도 PC가 허용한다.
+- METRICS sample/BER/error counters는 epoch 누적이며 CPU는1초 window. #2에만 ADC누락 valid 분모를 제공한다.
+- CONTROL opcode10은 #3→PC 버튼의 자동실험 시작/취소 요청이며 PC→보드 명령으로는 허용하지 않는다.
+- STOP/GET_STATUS/START는 epoch를 증가시키지 않는다. STOP은 counter/ledger를 보존하여 tail deadline을 기다린다. SET_MODE/SET_RATE/보정/시험/적응/진단은 새epoch를 적용한다.
+- RX_CANDIDATE status bit4는 PRBS payload 표시다. SNR/capture 매핑은 나머지 규격을 유지한다.
+- CREDIT_ACK의 TX_REFERENCE last_accepted_seq는 optical_seq다. WAVE는 transport_seq를 ACK한다. WAVE는한 frame씩 stop-and-wait,100ms timeout최대3회재전송.
+- METRICS1Hz/노드,파형최대20Hz,FFT최대10Hz. PC로 reference 복사는최대1Hz이며 #1→#3 reference는모든 frame에존재한다. UART 원본 채널은1Mbaud.
+- Uno는 telemetry bytes와CRC를 그대로 PC에 전달한다. telemetry CRC검증은PC가 수행하며 PC→보드 CONTROL은Uno에서도검증한다.
+- HELLO.boot_id는 현재 STM32의 device ID-derived 식별값이며 Uno는고정1이다. 재부팅마다 고유한 nonce를 보장하지 않는다. 시험 중 재부팅은run/epoch/순번/ACK 불일치로무효화하고 새실험을시작한다.
+- 실제 구현/제한은 STM32_IMPLEMENTATION.md, UNO_IMPLEMENTATION.md, PC_USAGE.md 참조.

@@ -1,0 +1,407 @@
+"""Bounded wire aggregation and evidence-preserving experiment reports."""
+
+from __future__ import annotations
+import csv, html, json, math, struct, time
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+import numpy as np
+from .protocol import (
+    Frame,
+    HELLO,
+    WAVE,
+    FFT,
+    METRICS,
+    ERROR,
+    RX_CANDIDATE,
+    TX_REFERENCE,
+    parse_metrics,
+)
+
+
+class CaptureAssembler:
+    def __init__(self, timeout=2.0):
+        self.timeout = timeout
+        self.pending = {}
+        self.completed = {}
+        self.expired = 0
+
+    def add(self, f, now):
+        for mapping in (self.pending, self.completed):
+            for key, item in list(mapping.items()):
+                stamp = item[0] if mapping is self.pending else item
+                if now - stamp > self.timeout:
+                    del mapping[key]
+                    if mapping is self.pending:
+                        self.expired += 1
+        d = f.data
+        if f.type == WAVE:
+            if len(d) < 18:
+                return None
+            cid, first, fs, total, offset, count, fmt = struct.unpack_from(
+                "<IIIHHBB", d
+            )
+            prefix = 18
+            bins = total
+            scale = 0
+            name = "wave"
+            if total != 256 or count > 43:
+                return None
+        elif f.type == FFT:
+            if len(d) < 16:
+                return None
+            cid, fs, total, offset, count, fmt, scale = struct.unpack_from(
+                "<IIHHBBH", d
+            )
+            prefix = 16
+            bins = 129
+            first = 0
+            name = "fft"
+            if total != 256 or count > 44 or scale > 30:
+                return None
+        else:
+            return None
+        if (
+            not fs
+            or not count
+            or fmt
+            or offset + count > bins
+            or len(d) != prefix + 2 * count
+        ):
+            return None
+        key = (f.run, f.epoch, f.source, f.type, cid)
+        if key in self.completed:
+            return None
+        signature = (fs, total, scale, first)
+        if key not in self.pending:
+            if len(self.pending) >= 64:
+                del self.pending[next(iter(self.pending))]
+                self.expired += 1
+            self.pending[key] = (now, {}, signature)
+        stamp, parts, original = self.pending[key]
+        if signature != original:
+            del self.pending[key]
+            self.expired += 1
+            return None
+        for j, value in enumerate(struct.unpack_from(f"<{count}H", d, prefix)):
+            idx = offset + j
+            if idx in parts and parts[idx] != value:
+                del self.pending[key]
+                self.expired += 1
+                return None
+            parts[idx] = value
+        if len(parts) != bins:
+            return None
+        del self.pending[key]
+        self.completed[key] = now
+        return (
+            name,
+            np.array([parts[i] for i in range(bins)], dtype=float) / (2**scale),
+            {"fs": fs, "first": first, "run": f.run, "epoch": f.epoch, "id": cid},
+        )
+
+
+class MetricsStore:
+    def __init__(self):
+        self.fragments = {}
+        self.windows = []
+        self.latest = {}
+        self.incomplete = 0
+        self.invalid = 0
+        self.trimmed = 0
+
+    def add(self, f, now, phase, rate, trial):
+        p = parse_metrics(f.data)
+        if p["node_id"] != f.source or p["mode"] != bool(f.flags & 1):
+            raise ValueError("metrics source/mode mismatch")
+        for key, (stamp, _) in list(self.fragments.items()):
+            if now - stamp > 3:
+                del self.fragments[key]
+                self.incomplete += 1
+        key = (f.run, f.epoch, f.source, p["window_id"])
+        if len(self.fragments) >= 128:
+            del self.fragments[next(iter(self.fragments))]
+            self.incomplete += 1
+        if key not in self.fragments:
+            self.fragments[key] = (now, {})
+        pieces = self.fragments[key][1]
+        part = {
+            **p,
+            "phase": "diagnostic" if f.flags & 2 else phase,
+            "rate_id": rate,
+            "trial": trial,
+        }
+        pieces[p["fragment"]] = part
+        if len(pieces) != 2:
+            return None
+        del self.fragments[key]
+        a, b = pieces[0], pieces[1]
+        if any(a[k] != b[k] for k in ("mode", "phase", "rate_id", "trial")):
+            self.invalid += 1
+            return None
+        m = {
+            **a,
+            **b,
+            "run_id": f.run,
+            "epoch": f.epoch,
+            "received_s": now,
+            "mode_name": "DMA" if p["mode"] else "IRQ",
+        }
+        flags = m["validity_flags"]
+        capacity = m["baseline_loops"] * m["elapsed_cycles"]
+        used = m["idle_loops"] * m["baseline_cycles"]
+        cpu_valid = bool(
+            flags & 1
+            and flags & 16
+            and capacity
+            and m["baseline_cycles"]
+            and used <= capacity
+        )
+        m["cpu_busy_estimate_pct"] = (
+            (1000 - used * 1000 // capacity) / 10 if cpu_valid else None
+        )
+        e, r, c = m["expected_samples"], m["retrieved_samples"], m["consumed_samples"]
+        sample_valid = bool(flags & 2 and c <= r <= e)
+        m["acquisition_drop_pct"] = 100 * (e - r) / e if sample_valid and e else None
+        m["consumer_drop_pct"] = 100 * (r - c) / r if sample_valid and r else None
+        m["sample_count_valid"] = sample_valid
+        valid_ber = bool(
+            flags & 8 and f.source == 3 and m["error_bits"] <= m["compared_bits"]
+        )
+        bits = m["compared_bits"]
+        m["ber"] = m["error_bits"] / bits if valid_ber and bits else None
+        m["ber_95_upper"] = (
+            min(1, 3 / bits) if valid_ber and bits and m["error_bits"] == 0 else None
+        )
+        m["coverage"] = (
+            m["aligned_frames"] / m["confirmed_optical_tx"]
+            if valid_ber
+            and m["confirmed_optical_tx"]
+            and m["aligned_frames"] <= m["confirmed_optical_tx"]
+            else None
+        )
+        m["wireless_drop_pct"] = (
+            100 * m["missing_frames"] / m["confirmed_optical_tx"]
+            if valid_ber and m["confirmed_optical_tx"]
+            else None
+        )
+        m["snr_db"] = m["snr_mdb"] / 1000 if m["snr_valid"] else None
+        n = m["capture_n"]
+        jvalid = bool(
+            flags & 4 and n >= 2 and not m["overcapture_events"] and m["core_hz"]
+        )
+        for key in ("jitter_mean_ns", "jitter_std_ns", "jitter_pp_ns"):
+            m[key] = None
+        if jvalid:
+            avg = m["capture_sum_error"] / n
+            scale = 1e9 / m["core_hz"]
+            var = m["capture_sum_error_sq"] / n - avg * avg
+            if var >= -1e-8:
+                m.update(
+                    jitter_mean_ns=avg * scale,
+                    jitter_std_ns=math.sqrt(max(0, var)) * scale,
+                    jitter_pp_ns=(m["capture_max_error"] - m["capture_min_error"])
+                    * scale,
+                )
+        self.windows.append(m)
+        self.latest[f.source] = m
+        if len(self.windows) > 20000:
+            self.windows.pop(0)
+            self.trimmed += 1
+        return m
+
+
+class AppState:
+    def __init__(self, run_id, simulated=False):
+        self.run_id = run_id
+        self.simulated = simulated
+        self.metrics = MetricsStore()
+        self.captures = CaptureAssembler()
+        self.hellos = {}
+        self.wave = None
+        self.fft = None
+        self.payload = None
+        self.errors = []
+        self.mode = 1
+        self.rate = 0
+        self.amc = False
+        self.phase = "startup"
+        self.trial = -1
+        self.context = {}
+        self.last_report = None
+
+    def ingest(self, f, now):
+        if f.type == HELLO and len(f.data) == 12:
+            boot, version, caps, clock = struct.unpack("<IHHI", f.data)
+            if f.source in (1, 2, 3, 4) and version == 1:
+                self.hellos[f.source] = dict(
+                    boot_id=boot,
+                    version=version,
+                    capabilities=caps,
+                    clock_hz=clock,
+                    seen=now,
+                )
+            return
+        if f.run != self.run_id:
+            return
+        if f.type == TX_REFERENCE and len(f.data) == 22 and f.data[4] <= 2:
+            self.rate = f.data[4]
+            return
+        if f.type == RX_CANDIDATE and len(f.data) == 36:
+            self.payload = {
+                "seq": struct.unpack_from("<I", f.data, 4)[0],
+                "status": struct.unpack_from("<H", f.data, 16)[0],
+                "raw": f.data[19:35].hex(),
+                "sensors": struct.unpack("<HHHhHHI", f.data[19:35]),
+            }
+            return
+        if f.type == METRICS:
+            return self.metrics.add(f, now, self.phase, self.rate, self.trial)
+        if f.type in (WAVE, FFT):
+            result = self.captures.add(f, now)
+            if result:
+                if result[0] == "wave":
+                    self.wave = result
+                else:
+                    self.fft = result
+        elif f.type == ERROR:
+            self.errors.append(f"Node{f.source}: {f.data.hex()}")
+            self.errors = self.errors[-200:]
+
+    def save_report(self, root="reports", status="partial"):
+        stamp = datetime.now(ZoneInfo("Asia/Seoul")).strftime("%Y%m%d-%H%M%S-%f")
+        folder = Path(root) / f"{self.run_id}-{stamp}"
+        folder.mkdir(parents=True, exist_ok=False)
+        rows = list(self.metrics.windows)
+        manifest = {
+            "run_id": self.run_id,
+            "created_kst": stamp,
+            "status": status,
+            "source": "SIMULATED / SYNTHETIC" if self.simulated else "SERIAL HARDWARE",
+            "hello_nodes": self.hellos,
+            "errors": self.errors,
+            "incomplete_metrics": self.metrics.incomplete + len(self.metrics.fragments),
+            "incomplete_captures": self.captures.expired + len(self.captures.pending),
+            "history_trimmed": self.metrics.trimmed,
+            "notes": [
+                "ADC and BER counters are cumulative within each epoch.",
+                "CPU is idle-loop throughput estimate.",
+                "Trigger interval jitter is a separate diagnostic, not ADC aperture jitter.",
+                "Missing data remain N/A.",
+            ],
+            **self.context,
+        }
+        (folder / "manifest.json").write_text(
+            json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf8"
+        )
+
+        def write(name, selected, fields=None):
+            fields = (
+                fields or sorted(set().union(*(x.keys() for x in selected)))
+                if selected
+                else (fields or ["run_id", "node_id", "epoch", "phase"])
+            )
+            with (folder / name).open("w", newline="", encoding="utf8") as stream:
+                writer = csv.DictWriter(
+                    stream, fieldnames=fields, extrasaction="ignore"
+                )
+                writer.writeheader()
+                writer.writerows(selected)
+
+        write("windows.csv", rows)
+        write("diagnostics.csv", [r for r in rows if r["phase"] == "diagnostic"])
+        write("optical_summary.csv", [r for r in rows if r["node_id"] == 3])
+        measured = [r for r in rows if r["phase"] == "measurement"]
+        if self.simulated and not measured:
+            measured = rows
+        self._plot(folder / "comparison.png", measured)
+
+        def cell(x):
+            return (
+                "N/A"
+                if x is None
+                else html.escape(str(round(x, 6) if isinstance(x, float) else x))
+            )
+
+        table = "".join(
+            "<tr>"
+            + "".join(
+                f"<td>{cell(r.get(k))}</td>"
+                for k in (
+                    "node_id",
+                    "mode_name",
+                    "rate_id",
+                    "phase",
+                    "cpu_busy_estimate_pct",
+                    "ber",
+                    "compared_bits",
+                    "wireless_drop_pct",
+                )
+            )
+            + "</tr>"
+            for r in rows
+        )
+        (folder / "report.html").write_text(
+            f"""<!doctype html><html lang="ko"><meta charset="utf-8"><title>PRJ2 report</title>
+<style>body{{font:15px system-ui;margin:32px;background:#f7fafc;color:#172b40}}img{{max-width:100%}}td,th{{padding:7px;border-bottom:1px solid #ccc}}table{{border-collapse:collapse}}.tag{{font-size:20px;font-weight:bold}}</style>
+<h1>PRJ2 DMA / IRQ comparison</h1><p class="tag">{manifest["source"]} · {html.escape(status)}</p><p>실측이 없는 항목은 N/A. CPU 비교 그래프는 measurement 구간만 사용합니다. 지터는 트리거 간격 진단입니다.</p><img src="comparison.png"><p>설정·오류·무효/누락 정보: manifest.json, 전체 데이터: windows.csv</p><table><tr><th>Node</th><th>Mode</th><th>Rate</th><th>Phase</th><th>CPU %</th><th>BER</th><th>Bits</th><th>Wireless drop %</th></tr>{table}</table></html>""",
+            encoding="utf8",
+        )
+        self.last_report = folder
+        return folder
+
+    def _plot(self, path, rows):
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+
+        fig, axes = plt.subplots(2, 3, figsize=(15, 9))
+        fields = [
+            "cpu_busy_estimate_pct",
+            "ber",
+            "wireless_drop_pct",
+            "acquisition_drop_pct",
+            "consumer_drop_pct",
+            "jitter_std_ns",
+        ]
+        titles = [
+            "CPU busy estimate (%)",
+            "BER (aligned payload bits)",
+            "Wireless missing frames (%)",
+            "Acquisition missing (%)",
+            "Consumer missing (%)",
+            "Trigger period std (ns, diagnostic)",
+        ]
+        for ax, field, title in zip(axes.flat, fields, titles):
+            selected = self.metrics.windows if field == "jitter_std_ns" else rows
+            groups = {}
+            for r in selected:
+                if r.get(field) is not None:
+                    groups.setdefault(
+                        f"N{r['node_id']} {'D' if r['mode'] else 'I'} R{r['rate_id']}",
+                        [],
+                    ).append(r[field])
+            for i, (label, vals) in enumerate(groups.items()):
+                ax.bar(
+                    i,
+                    float(np.mean(vals)),
+                    color="#3a91c6" if " D " in label else "#e49e38",
+                    alpha=0.65,
+                )
+                ax.scatter([i] * len(vals), vals, s=8, color="#223")
+                ax.set_xticks(range(len(groups)), list(groups), rotation=60, fontsize=7)
+            if not groups:
+                ax.text(
+                    0.5, 0.5, "N/A: no valid data", ha="center", transform=ax.transAxes
+                )
+            ax.set_title(title)
+            ax.grid(axis="y", alpha=0.2)
+        fig.suptitle(
+            "SIMULATED / SYNTHETIC — not hardware measurements"
+            if self.simulated
+            else "PRJ2 measured windows"
+        )
+        fig.tight_layout()
+        fig.savefig(path, dpi=140)
+        plt.close(fig)

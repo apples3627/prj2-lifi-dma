@@ -1,5 +1,6 @@
 # Step 1. 하드웨어 핀맵과 통신 규격
 
+> 이 문서는 Step1·2 설계/계측 설명이다. 전체 실행 구현에서 변경된 SPI byte pacing·LDR trigger·계측 주기·STOP/epoch 규칙은 `RUNTIME_CONTRACT.md` 및 `STM32_IMPLEMENTATION.md`가 우선한다.
 ## 1. 구성과 구현 가능 범위
 
 ```text
@@ -31,7 +32,7 @@ F103RB에는 DMA1의 고정 채널 7개가 있다. F4처럼 DMA stream, DMAMUX, 
 | RX ADC1 sample | 64,000/s | TIM3 PSC=0, ARR=1124, MMS=update, ADC EXTSEL=TIM3_TRGO |
 | RX ADC sampling time | 55.5 ADC cycles | 변환 포함 68 cycles ≈5.667 µs <15.625 µs. 센서 소스 임피던스에 따라 재검토 |
 | TX 센서 scan | 1,000 scans/s ×3ch | TIM2_CC2 regular trigger, PA0·PA1·PC0, 각 71.5 cycles 가정 시 21 µs/scan |
-| 분석 노드 LDR | 100 samples/s | TIM3 TRGO, 긴 ADC sampling time 허용 |
+| 분석 노드 LDR | 100 samples/s | TIM4_CC4, 긴 ADC sampling time 허용 |
 | STM32 UART | 1,000,000 baud, 8N1 | USART1 BRR=72(0x48), USART2 BRR=36(0x24) |
 | SPI | 562,500 SCK/s | #3 SPI1 APB2 /128, master, mode 0, 8bit, MSB first |
 | Uno USART0 | 500,000 baud, 8N1 | 16 MHz, U2X0=1, UBRR0=3, 이론 baud 오차 0% |
@@ -124,7 +125,7 @@ DO는 LM393 비교기/가변저항 영향을 받으므로 ADC 파형 입력으�
 |---|---|---|---|
 | 1 | ADC1 센서 scan | ADC1 파형 | ADC1 LDR |
 | 2 | 미사용 | 미사용 | SPI1_RX (Uno 명령) |
-| 3 | TIM3_UP → TIM3_CCR1 | 미사용 | SPI1_TX |
+| 3 | TIM3_UP → TIM3_CCR1 | 미사용 | TIM3_UP → SPI1_DR (40µs pacing) |
 | 4 | USART1_TX | USART1_TX | USART1_TX → #2 |
 | 5 | USART1_RX | USART1_RX | USART1_RX ← #2 |
 | 6 | 미사용 | 미사용 | USART2_RX ← #1 |

@@ -1,0 +1,18 @@
+NODE ?= 1
+ROOT := ../..
+CMSIS_INCLUDE ?= $(ROOT)/.deps/cmsis/include
+OUT := $(ROOT)/build/stm32-node$(NODE)
+CC := arm-none-eabi-gcc
+CFLAGS := -mcpu=cortex-m3 -mthumb -std=c11 -Os -g3 -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -DSTM32F103xB -DNODE=$(NODE) -I$(CMSIS_INCLUDE) -I../common -I../measurement
+HEADERS := $(wildcard *.h ../common/*.h ../measurement/*.h $(CMSIS_INCLUDE)/*.h)
+SOURCES := startup.c board.c main.c ../common/prj2_protocol.c ../common/prj2_metrics.c ../common/prj2_signal.c ../measurement/stm32f103_probe.c
+.PHONY: all clean
+all: $(OUT).bin
+$(OUT).elf: $(SOURCES) $(HEADERS) board.h linker.ld ../common/prj2_protocol.h ../common/prj2_signal.h ../common/prj2_twiddle.inc
+	mkdir -p $(ROOT)/build
+	$(CC) $(CFLAGS) -nostdlib -Wl,--gc-sections,-Map,$(OUT).map -Tlinker.ld $(SOURCES) -lgcc -o $@
+	arm-none-eabi-size $@
+$(OUT).bin: $(OUT).elf
+	arm-none-eabi-objcopy -O binary $< $@
+clean:
+	rm -f $(OUT).elf $(OUT).bin $(OUT).map

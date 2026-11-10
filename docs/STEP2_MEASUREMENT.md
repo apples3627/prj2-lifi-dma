@@ -1,5 +1,6 @@
 # Step 2. DMA ON/OFF 정량 비교와 측정 코드
 
+> 이 문서는 Step1·2 설계/계측 설명이다. 전체 실행 구현에서 변경된 SPI byte pacing·LDR trigger·계측 주기·STOP/epoch 규칙은 `RUNTIME_CONTRACT.md` 및 `STM32_IMPLEMENTATION.md`가 우선한다.
 ## 1. 무엇을 바꾸고 무엇을 측정하는가
 
 비교 기본값은 **DMA ON ↔ DMA OFF(Interrupt)** 이다. 같은 ADC 외부 트리거, 광 chip clock, 전송 데이터, 버퍼 크기, FFT 주기, PC 표시량에서 **데이터 이동 방식만** 바꾼다. MCU의 모든 DMA1 채널을 끈다는 뜻은 일반 동작 측정 구간에 적용한다. 이 설계의 별도 진단 input capture 역시 DMA를 사용하지 않는다.
@@ -234,7 +235,7 @@ RUN → PREPARE(epoch+1) → DRAIN → READY(all nodes)
 
 ## 7. 프로그램 시작 시 자동 비교·보고서 계획
 
-이 절은 **Step3–5에서 구현할 실행 규격**이다. 현재 Python 프로그램이나 실측 보고서를 만든 것은 아니다.
+이 절은 초기 자동 비교 설계다. 현재 실행 코드는 `firmware/stm32`, `firmware/uno`, `pc`에 구현되어 있다. tail wait와 최종 재보정이 추가된 실제 순서/소요 시간은 `PC_USAGE.md`를 따른다. 실측 하드웨어 보고서는 아직 없다.
 
 ### startup 자동 시퀀스 (약75–90초 목표)
 
@@ -304,4 +305,4 @@ fragment0 data=60B, fragment1 data=80B이며8B prefix를 더해도 각각104B pa
 | switch | 버튼/PC 각각100회 전환, 반쪽 frame 혼입 없음, 전환 epoch/ACK 일치 |
 | 자동 보고서 | startup 시험 후 실측 파일 생성, invalid/partial 숨기지 않음, 임의 예시 숫자로 보완하지 않음 |
 
-하드웨어 테스트는 아직 수행하지 않았다. 이 단계 코드는 **계측 모듈**이며 startup/vector/linker/모든 보드 ISR/복조/FFT/PC UI까지 포함한 flash 가능한 완성 firmware가 아니다. 사용자 요청에 따라 그것들은 Step3–5에서 작성한다.
+하드웨어 테스트는 아직 수행하지 않았다. 이 문서가 설명하는 측정 모듈 외에 현재 `firmware/stm32`에는 startup/vector/linker/전체 ISR/복조/FFT, `firmware/uno`에는 gateway, `pc`에는 UI·자동 비교 코드가 추가되어 있다. 실제 빌드/업로드는 `BUILD_RUN.md`를 따른다.

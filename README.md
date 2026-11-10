@@ -1,31 +1,56 @@
-# PRJ2 — DMA 기반 Li-Fi 및 실시간 신호 분석
+# PRJ2 — DMA Li-Fi / oscilloscope / BER dashboard
 
-대상: **NUCLEO-F103RB 3대 + Arduino Uno(ATmega328P, 16 MHz) 1대**.
-현재 범위는 요청한 **Step 1·2**다. 전체 보드 펌웨어, Uno 브릿지, Python 대시보드(Step 3–5)는 설계 확인 후 작성한다.
+**NUCLEO-F103RB 3대 + Arduino Uno 1대**로 구성하는 레지스터 직접 제어 프로젝트다. STM32 HAL/LL, Arduino core/Serial/Wire/SPI API, CMSIS-DSP를 사용하지 않는다. STM32의 CMSIS 레지스터 헤더와 AVR의 디바이스 헤더·ISR 매크로만 사용한다.
 
-## 읽는 순서
+## 먼저 읽기
 
-1. [Step 1: 배선·DMA 배정·통신 규격](docs/STEP1_HARDWARE_PROTOCOL.md)
-2. [Step 2: 정량 비교·계측 C 코드·자동 실험](docs/STEP2_MEASUREMENT.md)
-3. [검증 결과](reports/VALIDATION.md)
+1. [핀 연결·보드 설정](docs/WIRING.md)
+2. [설치·빌드·업로드·실행](docs/BUILD_RUN.md)
+3. [PC 화면·자동 비교·보고서](docs/PC_USAGE.md)
+4. [STM32 구현 상세](docs/STM32_IMPLEMENTATION.md), [Uno 구현 상세](docs/UNO_IMPLEMENTATION.md)
+5. [패킷 규격과 구현 변경점](docs/RUNTIME_CONTRACT.md)
 
-## 이번에 제공하는 코드
+## 기능
 
-- `firmware/common/prj2_metrics.h`, `.c`: CPU idle 추정, 기간 오차 통계, 손실 분리, BER, 순번 검사, CRC.
-- `firmware/measurement/stm32f103_probe.h`, `.c`: CMSIS 레지스터만 사용하는 SysTick/DWT, ADC 트리거 계수, 진단용 입력 캡처, DMA/IRQ 전환 전제와 ADC 데이터 이동 설정.
-- `tests/test_metrics.c`: 계산·래핑·오류 분류의 호스트 테스트.
-- `tests/run_tests.sh`: 호스트 검증. 실제 보드 검증을 대신하지 않는다.
+- #1: Joystick/온도 ADC scan, encoder 입력, Manchester OOK 광 송신, 원본 기준 데이터 전달.
+- #2: 타이머 기반64 kS/s ADC, DMA circular 또는 EOC IRQ, 복조·CRC, 연속256점 파형 snapshot.
+- #3: UART 두 링크 통합, 원본/수신 BER·프레임 누락, Q15 FFT256, OOK SNR 추정, 주변광 ADC,3단계 적응형 속도.
+- Uno: SPI slave와 PC 전용 USART0 500 kbaud 사이의 비차단 링버퍼 브릿지.
+- PC: 파형·FFT·BER·CPU·손실 표시, 모드/속도/적응 제어, 시작 시 자동 ABBA/BAAB 비교와 CSV/JSON/PNG/HTML 저장.
+- #3 B1 짧게: DMA ON/OFF. 길게1.5초: 연결된 PC에 자동 시험 시작/취소 요청.
 
-CMSIS 디바이스/코어 헤더와 시작 코드 사용은 허용한다. HAL/LL, Arduino core, `analogRead`, `digitalWrite`, `Serial`, `Wire`, `SPI` 라이브러리는 사용하지 않는다. 표준 C의 정수형·산술·테스트용 assert는 주변장치 라이브러리가 아니다.
+## 빠른 시작
 
-## 확정한 핵심 선택
+저장소 루트에서 빌드:
 
-- #1↔#3, #2↔#3은 UART DMA. #3↔Uno만 SPI DMA. Uno USART0는 PC 전용.
-- STM32의 DMA ON은 ADC·광 출력·UART·SPI 데이터 이동을 DMA로 수행한다. Uno에는 DMA가 없으므로 두 모드 모두 인터럽트 브릿지다.
-- DMA OFF의 기준은 **같은 하드웨어 타이머 트리거 + 인터럽트 데이터 이동**이다. Polling은 별도 확장 실험이다.
-- 연속 ADC 64 kS/s, 광 링크 1/2/4 kbit/s(Manchester OOK), PC UART 500 kbaud.
-- PC 표시용 파형은 256점 × 20회/s 스냅샷이다. 표시를 위해 생략한 표본은 전송 손실로 계산하지 않는다.
-- #3 USER 버튼 짧게: 모드 전환 요청, 길게: 자동 비교 요청. 전환 완료 여부는 ACK/epoch로 확인한다.
-- 향후 PC 프로그램은 시작 시 자동 비교를 실행하고 실측 CSV/JSON·그래프·HTML 보고서를 저장한다. **현재 실측 결과나 대시보드가 구현된 상태는 아니다.**
+```sh
+python3 scripts/fetch_cmsis.py
+sh scripts/build_all.sh
+```
 
-보드 모델은 사용자 확인 완료. 센서 키트의 정확한 모듈 회로/레이저 구동 방식/수광 응답 속도는 모델마다 다르므로 Step 1의 전기·응답 확인 절차를 적용한다.
+각 보드 업로드는 `docs/BUILD_RUN.md` 참조. PC:
+
+```sh
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r pc/requirements.txt
+python -m pc.dashboard --list-ports
+python -m pc.dashboard --port /dev/cu.usbmodemXXXX --no-auto
+```
+
+배선 확인 후 `--no-auto`를 빼면 자동 비교를 시작한다. 실제 포트명으로 바꾼다.
+
+보드 없이 화면/보고서 확인:
+
+```sh
+python -m pc.dashboard --simulate --duration 5
+python -m pc.dashboard --simulate --headless --fast-auto
+```
+
+`--simulate` 결과는 **합성 데이터**로 명시되며 하드웨어 성능이 아니다.
+
+## 검증 범위
+
+네 보드의 완전한 firmware 링크 및 메모리 한도, C/Python 패킷 호환, CRC/버퍼 경계, Manchester 복조, FFT/SNR, 자동 비교와 보고서 생성, Qt 화면 렌더링을 소프트웨어로 검증했다. 실제 보드 업로드·광학 응답·전기 신호·실측 CPU/BER는 이 작업 환경에서 확인하지 않았다. 실물 센서가 High 속도를 처리할 수 있는지는 별도로 확인해야 한다.
+
+`build/`, `.deps/`, `.venv/`, `reports/`, 로컬 검증용 `tests/`는 Git에 포함하지 않는다. GitHub에는 실행 소스·의존성 설정·빌드 도구·사용 문서만 올린다. 초기 설계 문서 Step1/2보다 **RUNTIME_CONTRACT 및 구현 안내**의 현재 동작을 우선한다.
