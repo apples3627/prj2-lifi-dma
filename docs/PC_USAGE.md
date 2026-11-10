@@ -23,7 +23,7 @@ python -m pc.dashboard --port /dev/cu.usbmodemXXXX --baud 500000 --no-auto
 -노드별 CPU idle 추정 게이지, ADC acquisition/consumer 누락률, 별도 trigger 지터 진단.
 -모드·속도·적응 제어, 자동 시험, 중단/저장, CPU 보정, 지터 진단.
 
-모드 요청은 #3의 APPLIED ACK가 있어야 완료다. #1/#2 ACK나 다른 run/epoch의 ACK를 완료로 처리하지 않는다. 제어는 하나씩 전송하며 최대3회 같은 command ID로 재시도한다. 자동 시험 중 수동 변경은 기존 시험을 canceled/partial로 저장한다. #3 B1 짧게는 firmware mode 전환, 길게는 연결된 PC 자동시험 시작/취소 요청이다.
+모드 요청은 #3의 APPLIED ACK가 있어야 완료다. #1/#2 ACK나 다른 run/epoch의 ACK를 완료로 처리하지 않는다. 제어는 하나씩 전송하며 최대3회 같은 command ID로 재시도한다. 자동 시험 중 수동 변경은 기존 시험을 canceled/partial로 저장한다. 이미 전송한 명령은 ACK까지 추적하고 자동 후속 동작만 취소한다. 중단/수동 요청은 그 다음에 보내므로 보정·전환 중에도 busy 충돌을 피한다. #3 B1 짧게는 firmware mode 전환, 길게는 연결된 PC 자동시험 시작/취소 요청이다.
 
 ## 자동 비교 순서
 
@@ -73,3 +73,5 @@ python -m pc.dashboard --headless --port /dev/cu.usbmodemXXXX
 - 통신이 끊어지거나 잘못된 ACK/조각이 오면 결과를 성공으로 만들지 않는다.
 - 화면을 닫는 것만으로 광원 전원이 물리적으로 꺼지는 것은 아니다. 종료 전 중단 버튼으로 제어 요청하고 필요하면 광원 전원을 분리한다.
 - 데이터가 오래 쌓이면 window history는최대20,000개로 제한하고 잘린 수를 manifest에 남긴다.
+
+비교 막대의 BER·wireless loss는 trial/epoch의 마지막 tail 카운터를 사용해 오류수/비교bit수 또는 누락수/송신수를 합산한다. acquisition/consumer loss도 마지막 완료 half 카운터를 합산한다.1Hz 누적 비율의 산술평균을 시험 BER로 쓰지 않는다. 점은 원래1Hz snapshot을 유지한다. BER/손실 분모는 해당 epoch 전체(안정화·측정·마지막 frame drain)이며 CPU 막대만 measurement window 평균이다. 반복 실행은 이전 시험의 baseline 행을 새 시험에 섞지 않는다.

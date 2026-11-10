@@ -588,7 +588,15 @@ static void send_metrics(bool is_diag) {
     prj2_cpu_window_t w = {s.idle_loops - cpu_previous.idle_loops, s.cycles - cpu_previous.cycles};
     prj2_cpu_result_t c = prj2_cpu_estimate(baseline, w);
     uint32_t e = adc_expected(), r = adc_retrieved(), consumed = adc_consumed;
-    bool countvalid = adc_counts_valid() && r <= e && consumed <= r;
+    if (NODE == 2 && r <= e) {
+        /* An incomplete current half is buffered work, not consumer loss.
+         * Only report after completed halves have been handled; trim the
+         * same in-flight suffix from E and R, retaining acquisition loss. */
+        uint32_t in_flight = r % 256u;
+        e -= in_flight;
+        r -= in_flight;
+    }
+    bool countvalid = adc_counts_valid() && adc_report_ready() && r <= e && consumed <= r;
     uint32_t flags =
         (c.valid ? 1u : 0) | (countvalid ? 2u : 0) | (is_diag && diagnostic.valid ? 4u : 0) |
         (reference_valid && uart_errors == 0 && protocol_errors == 0 && transport_gaps == 0 ? 8u
@@ -787,8 +795,7 @@ int main(void) {
         if (!command_pending && !paused) {
             if (board_ms - last_hello >= 1000)
                 hello();
-            if (board_ms - last_metrics >= 1000 &&
-                (NODE != 2 || (TIM3->CNT > 600 && TIM3->CNT < 850)))
+            if (board_ms - last_metrics >= 1000 && (NODE != 2 || adc_report_ready()))
                 send_metrics(false);
         }
         if (!worked)

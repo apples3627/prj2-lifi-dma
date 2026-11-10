@@ -587,6 +587,9 @@ bool adc_counts_valid(void) {
     return NODE == 2 && (!adc_running || (TIM3->CNT > 600 && TIM3->CNT < 950)) &&
            prj2_probe_snapshot().counter_valid && (!board_mode || adc_cursor.valid);
 }
+bool adc_report_ready(void) {
+    return adc_pending == 0 && (NODE != 2 || !adc_running || (TIM3->CNT > 600 && TIM3->CNT < 850));
+}
 bool adc_half(uint16_t *out, uint32_t *first) {
     uint32_t p = irq_save();
     uint8_t ready = adc_pending;

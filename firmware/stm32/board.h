@@ -30,6 +30,7 @@ bool adc_half(uint16_t *out, uint32_t *first);
 uint32_t adc_retrieved(void);
 uint32_t adc_expected(void);
 bool adc_counts_valid(void);
+bool adc_report_ready(void);
 void optical_start(const uint8_t *packet, uint8_t rate);
 bool optical_busy(void);
 void optical_stop(void);

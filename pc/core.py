@@ -19,6 +19,72 @@ from .protocol import (
 )
 
 
+def comparison_groups(measured, all_rows, field):
+    """Dots are snapshots; bars pool final counters, never average ratios."""
+
+    def label(row):
+        return f"N{row['node_id']} {'D' if row['mode'] else 'I'} R{row['rate_id']}"
+
+    selected = all_rows if field == "jitter_std_ns" else measured
+    dots = {}
+    for row in selected:
+        if row.get(field) is not None:
+            dots.setdefault(label(row), []).append(row[field])
+    if field == "cpu_busy_estimate_pct":
+        return {name: (float(np.mean(values)), values) for name, values in dots.items()}
+    if field == "jitter_std_ns":
+        groups = {}
+        for row in selected:
+            if row.get(field) is not None:
+                groups.setdefault(label(row), []).append(row)
+        result = {}
+        for name, rows in groups.items():
+            n = sum(r["capture_n"] for r in rows)
+            mean = sum(r["capture_sum_error"] for r in rows) / n
+            variance = sum(r["capture_sum_error_sq"] for r in rows) / n - mean * mean
+            result[name] = (
+                math.sqrt(max(0, variance)) * 1e9 / rows[0]["core_hz"],
+                dots[name],
+            )
+        return result
+    # The post-STOP tail row includes the last frame deadline. Fall back to
+    # the last measurement row if a partial report has no completed tail.
+    candidates = list(measured)
+    if field in ("ber", "wireless_drop_pct"):
+        candidates += [r for r in all_rows if r.get("phase") == "tail"]
+    final = {}
+    for row in candidates:
+        if row.get(field) is None:
+            continue
+        key = (row["run_id"], row["node_id"], row["trial"], row["epoch"])
+        if key not in final or row["received_s"] >= final[key]["received_s"]:
+            final[key] = row
+    pooled = {}
+    for row in final.values():
+        if field == "ber":
+            numerator, denominator, scale = row["error_bits"], row["compared_bits"], 1
+        elif field == "wireless_drop_pct":
+            numerator, denominator, scale = (
+                row["missing_frames"],
+                row["confirmed_optical_tx"],
+                100,
+            )
+        elif field == "acquisition_drop_pct":
+            numerator = row["expected_samples"] - row["retrieved_samples"]
+            denominator, scale = row["expected_samples"], 100
+        else:
+            numerator = row["retrieved_samples"] - row["consumed_samples"]
+            denominator, scale = row["retrieved_samples"], 100
+        name = label(row)
+        n, d = pooled.get(name, (0, 0))
+        pooled[name] = n + numerator, d + denominator
+    return {
+        name: (scale * n / d, dots.get(name, []))
+        for name, (n, d) in pooled.items()
+        if d
+    }
+
+
 class CaptureAssembler:
     def __init__(self, timeout=2.0):
         self.timeout = timeout
@@ -374,18 +440,11 @@ class AppState:
             "Trigger period std (ns, diagnostic)",
         ]
         for ax, field, title in zip(axes.flat, fields, titles):
-            selected = self.metrics.windows if field == "jitter_std_ns" else rows
-            groups = {}
-            for r in selected:
-                if r.get(field) is not None:
-                    groups.setdefault(
-                        f"N{r['node_id']} {'D' if r['mode'] else 'I'} R{r['rate_id']}",
-                        [],
-                    ).append(r[field])
-            for i, (label, vals) in enumerate(groups.items()):
+            groups = comparison_groups(rows, self.metrics.windows, field)
+            for i, (label, (summary, vals)) in enumerate(groups.items()):
                 ax.bar(
                     i,
-                    float(np.mean(vals)),
+                    summary,
                     color="#3a91c6" if " D " in label else "#e49e38",
                     alpha=0.65,
                 )

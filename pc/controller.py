@@ -309,6 +309,12 @@ class Controller:
         if cid != p["id"] or state == ACK_PENDING:
             return
         if state == ACK_FAILED:
+            if reason == 1:
+                # A firmware-initiated adaptive-rate change may be in flight.
+                # Retry the same ID after it finishes, within the normal limit.
+                p["deadline"] = now + 1.0
+                self.status = "Coordinator busy; waiting to retry the same command"
+                return
             self.abort(f"Command {cid} rejected (reason {reason})")
             return
         if state != ACK_APPLIED or applied != p["frame"].epoch:
@@ -330,8 +336,24 @@ class Controller:
     def start_auto(self):
         if self.auto:
             return
+        if self.pending:
+            # A transmitted command still belongs to the coordinator. Let it
+            # finish before replacing its continuation with a new experiment.
+            self.queue.clear()
+            self.pending["done"] = self.start_auto
+            self.status = "Waiting for the current command before starting comparison"
+            return
+        self.queue.clear()
+        if self.state.metrics.windows:
+            if self.state.last_report is None:
+                self.save("before-new-comparison")
+            # A rerun must not reuse the previous experiment's baseline rows.
+            self.state.metrics = type(self.state.metrics)()
+        self.state.errors = []
+        self.state.context = {}
         self.auto = True
         self.finished = self.failed = False
+        self.trial = self.state.trial = -1
         self.stage = "hello"
         self.deadline = time.monotonic() + 15
         self.state.phase = "startup"
@@ -479,8 +501,13 @@ class Controller:
         self.auto = False
         self.stage = "idle"
         self.queue.clear()
-        self.pending = None
-        self.write_buffer.clear()
+        if self.pending:
+            # Keep the ID, timeout/retry state and partially written frame.
+            # Discard only the automatic continuation; STOP/manual waits in
+            # the queue until this command receives its coordinator ACK.
+            self.pending["done"] = None
+        else:
+            self.write_buffer.clear()
         self.state.phase = "canceled"
         self.state.errors.append(reason)
         self.status = reason

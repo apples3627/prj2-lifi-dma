@@ -53,7 +53,7 @@ CALIBRATE는 노드1/2에서 동시에3개의1초 idle baseline을 구한 뒤 #3
 - 표본/BER/오류 counter는 **epoch 시작 이후 누적값**이다. CPU window와 분모 범위가 다르므로 파일에 epoch를 보존한다.
 - ADC 누락률의 유효 분모는 독립 TIM2 trigger counter가 있는 #2에서 제공한다. #1/#3의 ADC 누락률은 N/A이며 CPU 지표는 모두 제공한다.
 - #2는 ADC 변환/DMA가 끝난 timer phase에서 counter를 읽어 진행 중 sample을 가짜 손실로 세지 않는다.
-- consumer 뒤처짐은 half overwrite/generation/cursor 검사로 판정한다. counter wrap 관측이 모호하면 invalid.
+- consumer 뒤처짐은 half overwrite/generation/cursor 검사로 판정한다. 완료 half가 처리된 뒤 보고하고 아직 채우는 중인 trailing half는 E/R에서 동일하게 제외하여 정상적인 대기 표본을 손실로 세지 않는다. counter wrap 관측이 모호하면 invalid.
 - 지터는 별도20ms capture 진단이다. CPU 비교 구간과 분리하며 실제 ADC aperture/외부 oscillator 지터를 뜻하지 않는다. 점퍼가 없거나 overcapture면 N/A.
 - UART CRC/순번 gap/ORE, DMA TE는 별도 전달한다. duplicate 순번은 gap으로 세지 않는다.
 
