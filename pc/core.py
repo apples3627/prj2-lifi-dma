@@ -293,6 +293,7 @@ class AppState:
         self.last_optical_ok = None
         self.last_tx_reference = None
         self.joystick = None
+        self.received_message = None
         self.wave = None
         self.fft = None
         self.payload = None
@@ -341,6 +342,10 @@ class AppState:
                 self.last_optical_ok = now
                 if not status & 16 and f.data[18] == 16 and max(sensors[:2]) <= 4095:
                     self.joystick = (*sensors[:2], bool(sensors[4] & 1), now)
+                    code = (sensors[4] >> 8) & 7
+                    if 1 <= code <= 5:
+                        seq = struct.unpack_from("<I", f.data, 4)[0]
+                        self.received_message = (code, seq, now)
             self.payload = {
                 "seq": struct.unpack_from("<I", f.data, 4)[0],
                 "status": status,

@@ -2,6 +2,13 @@ NODE ?= 1
 ROOT := ../..
 CMSIS_INCLUDE ?= $(ROOT)/.deps/cmsis/include
 OUT := $(ROOT)/build/stm32-node$(NODE)
+ifeq ($(TX_ON_INPUT),1)
+ifneq ($(NODE),1)
+$(error TX_ON_INPUT=1 requires NODE=1)
+endif
+OUT := $(OUT)-input-tx
+TX_FLAGS := -DPRJ2_TX_ON_INPUT=1
+endif
 CC := arm-none-eabi-gcc
 CFLAGS := -mcpu=cortex-m3 -mthumb -std=c11 -Os -g3 -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -DSTM32F103xB -DNODE=$(NODE) -I$(CMSIS_INCLUDE) -I../common -I../measurement
 HEADERS := $(wildcard *.h ../common/*.h ../measurement/*.h $(CMSIS_INCLUDE)/*.h)
@@ -10,7 +17,7 @@ SOURCES := startup.c board.c main.c ../common/prj2_protocol.c ../common/prj2_met
 all: $(OUT).bin
 $(OUT).elf: $(SOURCES) $(HEADERS) board.h linker.ld ../common/prj2_protocol.h ../common/prj2_signal.h ../common/prj2_twiddle.inc
 	mkdir -p $(ROOT)/build
-	$(CC) $(CFLAGS) -nostdlib -Wl,--gc-sections,-Map,$(OUT).map -Tlinker.ld $(SOURCES) -lgcc -o $@
+	$(CC) $(CFLAGS) $(TX_FLAGS) -nostdlib -Wl,--gc-sections,-Map,$(OUT).map -Tlinker.ld $(SOURCES) -lgcc -o $@
 	arm-none-eabi-size $@
 $(OUT).bin: $(OUT).elf
 	arm-none-eabi-objcopy -O binary $< $@

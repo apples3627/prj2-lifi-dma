@@ -1,6 +1,9 @@
 """Live sensor readings from the existing telemetry frames."""
 
-from PySide6 import QtWidgets
+from PySide6 import QtCore, QtWidgets
+
+
+DRIVE_MESSAGES = {1: "전진", 2: "후진", 3: "좌회전", 4: "우회전", 5: "정지"}
 
 
 class SensorTab(QtWidgets.QWidget):
@@ -10,6 +13,16 @@ class SensorTab(QtWidgets.QWidget):
         grid.setColumnStretch(0, 1)
         grid.setColumnStretch(1, 1)
         self.values = {}
+        message_card = QtWidgets.QGroupBox("광으로 받은 메시지")
+        message_box = QtWidgets.QVBoxLayout(message_card)
+        self.message = QtWidgets.QLabel("메시지 수신 대기")
+        self.message.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+        self.message.setStyleSheet("font-size: 38px; font-weight: bold")
+        self.message_info = QtWidgets.QLabel("스틱 방향으로 이동 · 스틱 클릭으로 정지")
+        self.message_info.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+        message_box.addWidget(self.message)
+        message_box.addWidget(self.message_info)
+        grid.addWidget(message_card, 0, 0, 1, 2)
         for index, (key, title) in enumerate(
             (
                 ("light", "#3 조도 센서"),
@@ -22,6 +35,7 @@ class SensorTab(QtWidgets.QWidget):
             box = QtWidgets.QVBoxLayout(card)
             value = QtWidgets.QLabel("데이터 대기")
             value.setWordWrap(True)
+            value.setMinimumHeight(72)
             value.setStyleSheet("font-size: 17px")
             box.addWidget(value)
             self.values[key] = value
@@ -35,7 +49,7 @@ class SensorTab(QtWidgets.QWidget):
                     )
                 )
             box.addStretch()
-            grid.addWidget(card, index // 2, index % 2)
+            grid.addWidget(card, 1 + index // 2, index % 2)
 
     @staticmethod
     def age_label(now, received):
@@ -45,6 +59,12 @@ class SensorTab(QtWidgets.QWidget):
         )
 
     def update_readings(self, state, metrics, now):
+        if state.received_message is not None:
+            code, seq, received = state.received_message
+            self.message.setText(DRIVE_MESSAGES[code])
+            self.message_info.setText(
+                f"마지막 수신 · 프레임 {seq} · CRC OK · {max(0, now - received):.1f}초 전"
+            )
         light = metrics.latest.get(3)
         if light is not None:
             self.values["light"].setText(

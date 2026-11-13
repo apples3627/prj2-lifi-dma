@@ -641,6 +641,10 @@ void optical_stop(void) {
     TIM3->CCR1 = 0;
     TIM3->EGR = TIM_EGR_UG;
     TIM3->SR = 0;
+#ifdef PRJ2_TX_ON_INPUT
+    GPIOA->BRR = 1u << 6;
+    gpio_config(GPIOA, 6, 2);
+#endif
     emitting = finishing = false;
 }
 bool optical_busy(void) { return emitting; }
@@ -659,6 +663,9 @@ void optical_start(const uint8_t *packet, uint8_t rate) {
     TIM3->SR = 0;
     TIM3->CCR1 = chip_buffer[1];
     TIM3->CNT = 0;
+#ifdef PRJ2_TX_ON_INPUT
+    gpio_config(GPIOA, 6, 11);
+#endif
     chip_index = 2;
     emitting = true;
     if (board_mode) {
@@ -737,7 +744,12 @@ bool board_init(void) {
         gpio_config(GPIOB, 1, 8);
         gpio_config(GPIOB, 10, 8);
         GPIOB->BSRR = (1u << 0) | (1u << 1) | (1u << 10);
+#ifdef PRJ2_TX_ON_INPUT
+        GPIOA->BRR = 1u << 6;
+        gpio_config(GPIOA, 6, 2);
+#else
         gpio_config(GPIOA, 6, 11);
+#endif
         for (unsigned i = 7; i <= 9; i++)
             gpio_config(GPIOB, i, 3);
     }

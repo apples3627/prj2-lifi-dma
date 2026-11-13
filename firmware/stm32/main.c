@@ -78,6 +78,41 @@ static uint32_t optical_seq;
 static bool was_emitting;
 static int16_t encoder_count;
 static uint8_t encoder_previous;
+#ifdef PRJ2_TX_ON_INPUT
+static bool axes_ready;
+enum { DRIVE_FORWARD = 1, DRIVE_REVERSE, DRIVE_LEFT, DRIVE_RIGHT, DRIVE_STOP };
+static uint16_t center_x, center_y;
+static uint8_t last_direction, last_command;
+static uint8_t raw_buttons, stable_buttons, pending_buttons;
+static uint32_t buttons_changed;
+
+static uint8_t joystick_direction(void) {
+    if (!axes_ready)
+        return 0;
+    int x = (int)sensor[0] - center_x;
+    int y = (int)sensor[1] - center_y;
+    int ax = x < 0 ? -x : x;
+    int ay = y < 0 ? -y : y;
+    if (ax < 320 && ay < 320)
+        return 0;
+    if (ax < 480 && ay < 480)
+        return last_direction;
+    if (ax > ay)
+        return x < 0 ? DRIVE_LEFT : DRIVE_RIGHT;
+    return y < 0 ? DRIVE_REVERSE : DRIVE_FORWARD;
+}
+
+static void poll_tx_buttons(uint32_t now, uint8_t buttons) {
+    if (buttons != raw_buttons) {
+        raw_buttons = buttons;
+        buttons_changed = now;
+    }
+    if (now - buttons_changed >= 25u) {
+        pending_buttons |= raw_buttons & ~stable_buttons;
+        stable_buttons = raw_buttons;
+    }
+}
+#endif
 static void make_reference(void) {
     p2_frame_t f;
     frame_init(&f, P2_TX_REFERENCE, 22);
@@ -101,8 +136,37 @@ static void tx_poll(void) {
         was_emitting = false;
         optical_seq++;
     }
+    uint16_t buttons = ((GPIOC->IDR & (1u << 1)) ? 0 : 1) |
+                       ((GPIOB->IDR & (1u << 10)) ? 0 : 2);
+#ifdef PRJ2_TX_ON_INPUT
+    poll_tx_buttons(board_ms, (buttons & 1u) | ((GPIOC->IDR & (1u << 13)) ? 0 : 4));
+    uint8_t direction = joystick_direction();
+    if (paused || command_pending) {
+        pending_buttons = 0;
+        last_direction = direction;
+        return;
+    }
+    if (!direction)
+        last_direction = 0;
+    bool new_direction = direction && direction != last_direction && !(stable_buttons & 1u);
+    if (optical_busy() || (!pending_buttons && !new_direction))
+        return;
+    uint8_t message = direction;
+    if (pending_buttons & 1u)
+        message = DRIVE_STOP;
+    else if (!message && pending_buttons & 4u)
+        message = last_command;
+    if (message && !test_pattern)
+        last_command = message;
+    /* Existing button bits occupy 0..2. Message ID occupies bits 8..10. */
+    buttons |= pending_buttons;
+    buttons |= (uint16_t)message << 8;
+    pending_buttons = 0;
+    last_direction = direction;
+#else
     if (paused || command_pending || optical_busy())
         return;
+#endif
     if (test_pattern)
         p2_prbs_payload(tx_payload, optical_seq);
     else {
@@ -110,8 +174,7 @@ static void tx_poll(void) {
         p2_put16(tx_payload + 2, sensor[1]);
         p2_put16(tx_payload + 4, sensor[2]);
         p2_put16(tx_payload + 6, (uint16_t)encoder_count);
-        p2_put16(tx_payload + 8,
-                 ((GPIOC->IDR & (1u << 1)) ? 0 : 1) | ((GPIOB->IDR & (1u << 10)) ? 0 : 2));
+        p2_put16(tx_payload + 8, buttons);
         p2_put16(tx_payload + 10, (uint16_t)optical_seq);
         p2_put32(tx_payload + 12, board_ms);
     }
@@ -311,6 +374,9 @@ static void reset_epoch(void) {
 #if NODE == 1
     was_emitting = false;
     optical_seq = 0;
+#ifdef PRJ2_TX_ON_INPUT
+    pending_buttons = 0;
+#endif
 #elif NODE == 2
     p2_demod_init(&demod, rate_id);
     wave_active = wave_wait = false;
@@ -719,6 +785,13 @@ int main(void) {
             sensor[0] = block[21];
             sensor[1] = block[22];
             sensor[2] = block[23];
+#ifdef PRJ2_TX_ON_INPUT
+            if (!axes_ready) {
+                center_x = sensor[0];
+                center_y = sensor[1];
+                axes_ready = true;
+            }
+#endif
 #elif NODE == 2
             if (demod.index != first) {
                 p2_demod_init(&demod, rate_id);
