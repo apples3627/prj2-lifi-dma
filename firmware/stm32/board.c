@@ -22,6 +22,7 @@ typedef struct {
     USART_TypeDef *reg;
     DMA_Channel_TypeDef *txdma, *rxdma;
     unsigned txch, rxch;
+    volatile bool dma_active;
     uint8_t rx[RX_SIZE];
     uint16_t read;
     volatile uint16_t written;
@@ -102,20 +103,24 @@ static void uart_config(uart_t *p, USART_TypeDef *r, DMA_Channel_TypeDef *t, DMA
     r->CR1 = USART_CR1_UE | USART_CR1_RE | USART_CR1_TE;
 }
 void uart_mode(uint8_t mode) {
+    uint32_t saved = irq_save();
     for (unsigned i = 0; i < sizeof ports / sizeof ports[0]; i++) {
         uart_t *p = &ports[i];
         p->reg->CR1 &= ~(USART_CR1_RXNEIE | USART_CR1_TXEIE);
         p->reg->CR3 = 0;
-        p->rxdma->CCR = 0;
-        p->txdma->CCR = 0;
-        DMA1->IFCR = dma_mask(p->rxch) | dma_mask(p->txch);
+        if (p->rxdma && p->txdma) {
+            p->rxdma->CCR = 0;
+            p->txdma->CCR = 0;
+            DMA1->IFCR = dma_mask(p->rxch) | dma_mask(p->txch);
+        }
+        p->dma_active = mode && p->rxdma && p->txdma;
         (void)p->reg->SR;
         (void)p->reg->DR;
         p->read = p->written = 0;
         p->parser.used = 0;
         p->parser.dropping = false;
         p->last_poll = DWT->CYCCNT;
-        if (mode) {
+        if (p->dma_active) {
             p->rxdma->CPAR = (uint32_t)&p->reg->DR;
             p->rxdma->CMAR = (uint32_t)p->rx;
             p->rxdma->CNDTR = RX_SIZE;
@@ -127,6 +132,7 @@ void uart_mode(uint8_t mode) {
         }
     }
     board_mode = mode;
+    irq_restore(saved);
 }
 unsigned uart_free(unsigned i) {
     uart_t *p = &ports[i];
@@ -153,7 +159,7 @@ static void uart_kick(uart_t *p) {
     unsigned s = p->tail % UART_QUEUE;
     p->busy = true;
     p->txpos = 0;
-    if (board_mode) {
+    if (p->dma_active) {
         p->txdma->CCR = 0;
         DMA1->IFCR = dma_mask(p->txch);
         p->txdma->CPAR = (uint32_t)&p->reg->DR;
@@ -167,16 +173,16 @@ static void uart_kick(uart_t *p) {
 bool uart_receive(unsigned i, p2_frame_t *f) {
     uart_t *p = &ports[i];
     uint32_t now = DWT->CYCCNT;
-    if (board_mode && (uint32_t)(now - p->last_poll) > 360000u) {
+    if (p->dma_active && (uint32_t)(now - p->last_poll) > 360000u) {
         uart_errors++;
         p->read = (RX_SIZE - p->rxdma->CNDTR) & 511u;
         p->parser.used = 0;
     }
     p->last_poll = now;
-    uint16_t written = board_mode ? (RX_SIZE - p->rxdma->CNDTR) & 511u : p->written;
+    uint16_t written = p->dma_active ? (RX_SIZE - p->rxdma->CNDTR) & 511u : p->written;
     while (p->read != written) {
         uint8_t b = p->rx[p->read & 511];
-        p->read = board_mode ? (p->read + 1) & 511 : (uint16_t)(p->read + 1);
+        p->read = p->dma_active ? (p->read + 1) & 511 : (uint16_t)(p->read + 1);
         if (p2_feed(&p->parser, b, f)) {
             if (f->run != p->track_run || f->epoch != p->track_epoch) {
                 p->seen = 0;
@@ -221,7 +227,7 @@ static void uart_irq(uart_t *p) {
         uart_errors++;
         return;
     }
-    if (!board_mode && (s & USART_SR_RXNE)) {
+    if (!p->dma_active && (s & USART_SR_RXNE)) {
         uint8_t b = p->reg->DR;
         if ((uint16_t)(p->written - p->read) >= RX_SIZE)
             uart_errors++;
@@ -242,7 +248,7 @@ static void uart_irq(uart_t *p) {
     }
 }
 void USART1_IRQHandler(void) { uart_irq(&ports[0]); }
-void USART2_IRQHandler(void) {
+void USART3_IRQHandler(void) {
     if (NODE == 3)
         uart_irq(&ports[1]);
 }
@@ -251,7 +257,7 @@ static void uart_dma_irq(unsigned ch) {
     DMA1->IFCR = dma_mask(ch);
     for (unsigned i = 0; i < sizeof ports / sizeof ports[0]; i++) {
         uart_t *p = &ports[i];
-        if (ch == p->txch && (s & 10)) {
+        if (p->dma_active && ch == p->txch && (s & 10)) {
             p->txdma->CCR = 0;
             p->reg->CR3 &= ~USART_CR3_DMAT;
             p->tail++;
@@ -738,11 +744,12 @@ bool board_init(void) {
     if (NODE == 2)
         gpio_config(GPIOA, 6, 11);
 #if NODE == 3
-    RCC->APB1ENR |= RCC_APB1ENR_USART2EN;
+    RCC->APB1ENR |= RCC_APB1ENR_USART3EN;
     RCC->APB2ENR |= RCC_APB2ENR_SPI1EN;
-    gpio_config(GPIOA, 2, 11);
-    gpio_config(GPIOA, 3, 4);
-    uart_config(&ports[1], USART2, DMA1_Channel7, DMA1_Channel6, 7, 6);
+    gpio_config(GPIOB, 10, 11);
+    gpio_config(GPIOB, 11, 4);
+    /* USART3 DMA requests share channels 2/3 with the Uno SPI path. */
+    uart_config(&ports[1], USART3, 0, 0, 0, 0);
     gpio_config(GPIOA, 5, 11);
     gpio_config(GPIOA, 7, 11);
     gpio_config(GPIOA, 6, 4);
@@ -752,7 +759,8 @@ bool board_init(void) {
     SPI1->CR1 = SPI_CR1_MSTR | SPI_CR1_SSM | SPI_CR1_SSI | (6u << 3) | SPI_CR1_SPE;
     NVIC_SetPriority(SPI1_IRQn, 2);
     NVIC_EnableIRQ(SPI1_IRQn);
-    NVIC_EnableIRQ(USART2_IRQn);
+    NVIC_SetPriority(USART3_IRQn, 2);
+    NVIC_EnableIRQ(USART3_IRQn);
 #endif
     if (!prj2_probe_init(72000000))
         return false;

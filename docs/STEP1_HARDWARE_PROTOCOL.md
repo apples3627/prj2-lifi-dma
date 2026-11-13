@@ -9,7 +9,7 @@ Joystick / Analog temp / Encoder
       #1 NUCLEO TX ─── Manchester OOK 광 링크 ─── #2 NUCLEO RX
             │ UART1                            │ UART1
             │ 1 Mbaud, 양방향                   │ 1 Mbaud, 양방향
-            └──── #3 USART2     #3 USART1 ───────┘
+            └──── #3 USART3     #3 USART1 ───────┘
                      #3 NUCLEO 분석·제어
                       │ SPI1 master + READY
                       │ 562.5 kHz, 128-byte cell
@@ -33,7 +33,7 @@ F103RB에는 DMA1의 고정 채널 7개가 있다. F4처럼 DMA stream, DMAMUX, 
 | RX ADC sampling time | 55.5 ADC cycles | 변환 포함 68 cycles ≈5.667 µs <15.625 µs. 센서 소스 임피던스에 따라 재검토 |
 | TX 센서 scan | 1,000 scans/s ×3ch | TIM2_CC2 regular trigger, PA0·PA1·PC0, 각 71.5 cycles 가정 시 21 µs/scan |
 | 분석 노드 LDR | 100 samples/s | TIM4_CC4, 긴 ADC sampling time 허용 |
-| STM32 UART | 1,000,000 baud, 8N1 | USART1 BRR=72(0x48), USART2 BRR=36(0x24) |
+| STM32 UART | 1,000,000 baud, 8N1 | USART1 BRR=72(0x48), USART3 BRR=36(0x24) |
 | SPI | 562,500 SCK/s | #3 SPI1 APB2 /128, master, mode 0, 8bit, MSB first |
 | Uno USART0 | 500,000 baud, 8N1 | 16 MHz, U2X0=1, UBRR0=3, 이론 baud 오차 0% |
 | Low/Mid/High | 1/2/4 kbit/s | Manchester chip rate=2/4/8 kchip/s |
@@ -48,13 +48,13 @@ NUCLEO-F103RB의 HSE 연결은 보드 리비전과 솔더 브리지 상태에 �
 
 | 출발 | 헤더 | 도착 | 헤더 | 용도 |
 |---|---|---|---|---|
-| #1 PA9 / USART1_TX | CN10-21, D8 | #3 PA3 / USART2_RX | CN10-37, D0 | 송신 원본·상태 |
-| #3 PA2 / USART2_TX | CN10-35, D1 | #1 PA10 / USART1_RX | CN10-33, D2 | 모드·속도·ACK·credit |
+| #1 PA9 / USART1_TX | CN10-21, D8 | #3 PB11 / USART3_RX | CN10-18 | 송신 원본·상태 |
+| #3 PB10 / USART3_TX | CN10-25, D6 | #1 PA10 / USART1_RX | CN10-33, D2 | 모드·속도·ACK·credit |
 | #2 PA9 / USART1_TX | CN10-21, D8 | #3 PA10 / USART1_RX | CN10-33, D2 | 수신 데이터·파형·계측 |
 | #3 PA9 / USART1_TX | CN10-21, D8 | #2 PA10 / USART1_RX | CN10-33, D2 | 모드·속도·ACK·credit |
 | 모든 보드 GND | GND 표기 핀 | 공통 GND | GND 표기 핀 | 기준 전위 |
 
-**#3의 PA2/PA3는 ST-LINK VCP와 분리해야 한다.** SB13/SB14를 OFF로 하고, Arduino D0/D1 배선을 쓸 경우 SB62/SB63을 ON으로 구성한다. Morpho를 쓰더라도 ST-LINK TX와의 충돌을 피하도록 SB13/SB14 분리를 적용한다. 작업 전 해당 MB1136 리비전의 배선도를 확인한다. #1/#2는 USART1이므로 VCP와 충돌하지 않는다. [S3]
+#3은 #1 링크에 PB10/PB11의 USART3을 사용한다. PA2/PA3에 연결된 ST-LINK VCP와 분리된다. USART3의 DMA 요청은 SPI 경로와 채널 2/3을 공유하므로 #3 USART3은 두 모드 모두 인터럽트로 처리한다. [S1, S3]
 
 ### #3 ↔ Uno SPI 브릿지
 
@@ -128,8 +128,8 @@ DO는 LM393 비교기/가변저항 영향을 받으므로 ADC 파형 입력으�
 | 3 | TIM3_UP → TIM3_CCR1 | 미사용 | TIM3_UP → SPI1_DR (40µs pacing) |
 | 4 | USART1_TX | USART1_TX | USART1_TX → #2 |
 | 5 | USART1_RX | USART1_RX | USART1_RX ← #2 |
-| 6 | 미사용 | 미사용 | USART2_RX ← #1 |
-| 7 | 미사용 | 미사용 | USART2_TX → #1 |
+| 6 | 미사용 | 미사용 | 미사용 |
+| 7 | 미사용 | 미사용 | 미사용 |
 
 ADC: halfword, MINC, peripheral increment OFF, CIRC, HTIE/TCIE/TEIE. RX 버퍼는 512×uint16_t=1024 B, 256점 half의 처리 마감은 **4 ms**. TX 광 출력은 halfword M→P, CCR1 주소 고정, DMA priority very-high. UART는 byte 단위, RX circular+HT/TC+IDLE 보조, TX normal+TC/TE. SPI1은 RX를 먼저 arm하고 TX를 arm한 뒤 CS low/clock 시작. 완료 시 RX CNDTR=0 및 TX DMA 완료, SPI BSY=0까지 확인한 후 CS high.
 

@@ -146,7 +146,7 @@ python -m pc.dashboard --simulate --headless --duration 5
 |---|---|
 | Uno 포트가 보이지 않음 | 데이터 USB 케이블, 장치 드라이버, 실제 port 목록 |
 | Uno만 보이고 STM32 상태 없음 | READY/MISO/CS 방향·레벨 변환, #3 이미지, SPI 연결 |
-| #3만 보이고 #1 없음 | #3 USART2 SB13/14 분리, TX↔RX 교차, #1 firmware |
+| #3만 보이고 #1 없음 | #3 USART3 PB10/PB11, TX↔RX 교차, #1 firmware |
 | #2 없음 | PA9↔PA10 연결, #2 firmware, 공통GND |
 | AO 고정/포화 | Flame AO 사용 여부,0~3.3V 범위, 수광 극성·주변광·광원 파장 |
 | Low만 되고 High 실패 | 센서 응답/광량/배선 확인; 허용 속도를 낮춰 시험 |

@@ -11,7 +11,7 @@
 
 enum { REQUEST = 0x70, REPLY, CONFIRM, TEST_RUN = 0x7455 };
 #if NODE == 3 && UART_TEST_PEER == 1
-#define LINK_UART USART2
+#define LINK_UART USART3
 #define LINK_CLOCK 36000000u
 #else
 #define LINK_UART USART1
@@ -69,9 +69,9 @@ static void init(void) {
     clock_wait(&RCC->CFGR, RCC_CFGR_SWS, RCC_CFGR_SWS_PLL);
 
 #if NODE == 3 && UART_TEST_PEER == 1
-    RCC->APB1ENR |= RCC_APB1ENR_USART2EN;
+    RCC->APB1ENR |= RCC_APB1ENR_USART3EN;
     (void)RCC->APB1ENR;
-    GPIOA->CRL = (GPIOA->CRL & ~((15u << 8) | (15u << 12))) | (11u << 8) | (4u << 12);
+    GPIOB->CRH = (GPIOB->CRH & ~((15u << 8) | (15u << 12))) | (11u << 8) | (4u << 12);
 #else
     RCC->APB2ENR |= RCC_APB2ENR_USART1EN;
     (void)RCC->APB2ENR;

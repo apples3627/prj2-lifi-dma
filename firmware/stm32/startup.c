@@ -29,7 +29,7 @@ extern void SysTick_Handler(void), DMA1_Channel1_IRQHandler(void), DMA1_Channel2
     DMA1_Channel3_IRQHandler(void), DMA1_Channel4_IRQHandler(void), DMA1_Channel5_IRQHandler(void),
     DMA1_Channel6_IRQHandler(void), DMA1_Channel7_IRQHandler(void), ADC1_2_IRQHandler(void),
     TIM3_IRQHandler(void), TIM4_IRQHandler(void), SPI1_IRQHandler(void), USART1_IRQHandler(void),
-    USART2_IRQHandler(void);
+    USART3_IRQHandler(void);
 typedef void (*handler)(void);
 __attribute__((section(".isr_vector"), used)) const handler vectors[] = {(handler)&_estack,
                                                                          Reset_Handler,
@@ -85,8 +85,8 @@ __attribute__((section(".isr_vector"), used)) const handler vectors[] = {(handle
                                                                          SPI1_IRQHandler,
                                                                          Default_Handler,
                                                                          USART1_IRQHandler,
-                                                                         USART2_IRQHandler,
                                                                          Default_Handler,
+                                                                         USART3_IRQHandler,
                                                                          Default_Handler,
                                                                          Default_Handler,
                                                                          Default_Handler};

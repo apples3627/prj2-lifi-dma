@@ -12,21 +12,23 @@
 
 ## 2. Nucleo 설정
 
-기본 pin remap을 사용한다. USART1=PA9/PA10, USART2=PA2/PA3, SPI1=PA5/PA6/PA7, TIM3_CH1=PA6. **D12와 PA6이 같은 핀**이라는 점에 주의한다.
+기본 pin remap을 사용한다. USART1=PA9/PA10, USART3=PB10/PB11, SPI1=PA5/PA6/PA7, TIM3_CH1=PA6. **D12와 PA6이 같은 핀**이라는 점에 주의한다.
 
 | 보드 | 설정 |
 |---|---|
 | #1/#2/#3 | HSE bypass: ST-LINK의8MHz MCO가 OSC_IN에 공급되는 기본 Nucleo 연결 유지. ST-LINK 부분을 떼어낸 보드는 외부8MHz clock 또는 별도 firmware 설정 필요 |
-| #3 | USART2 PA2/PA3 사용을 위해 SB13/SB14 OFF, Arduino D0/D1 경로 사용 시 SB62/SB63 ON. 실제 MB1136 revision 회로 확인 |
+| #3 | #1 링크는 USART3 PB10/PB11을 사용한다. ST-LINK VCP의 PA2/PA3와 분리되며 이 링크를 위해 솔더 브리지를 변경할 필요가 없다. |
 | #3 | SPI SCK PA5의 LD2 부하가 문제면 SB21을 열어 분리. 기본 bring-up에서는 실제 SCK 파형으로 확인 |
 | 모두 | SWD PA13/PA14 유지; 디버그 배선을 센서에 사용하지 않음 |
+
+MB1136 C-03 회로도에서 `SB63`은 대상 MCU의 PA2(TX)를 D1과 CN10-35가 공유하는 헤더 쪽에 연결한다. `SB62`는 PA3(RX)를 D0과 CN10-37이 공유하는 헤더 쪽에 연결한다. `SB13`은 PA2→ST-LINK RX, `SB14`는 ST-LINK TX→PA3 경로다. 따라서 CN10으로 옮겨 꽂아도 SB62/SB63을 우회하지 않는다. 이 PA2/PA3 경로 설명은 구버전 배선과 ST-LINK VCP 진단에 해당한다. 브리지 연속성은 모든 전원과 외부 점퍼를 분리한 상태에서 측정한다. [ST MB1136 C-03 회로도](https://www.st.com/resource/en/schematic_pack/mb1136-default-c03_schematic.pdf)
 
 ## 3. UART 배선 (3.3V 보드끼리)
 
 | 출발 | 도착 |
 |---|---|
-| #1 PA9 (CN10-21 / D8) TX | #3 PA3 (CN10-37 / D0) RX |
-| #3 PA2 (CN10-35 / D1) TX | #1 PA10 (CN10-33 / D2) RX |
+| #1 PA9 (CN10-21 / D8) TX | #3 PB11 (CN10-18) RX |
+| #3 PB10 (CN10-25 / D6) TX | #1 PA10 (CN10-33 / D2) RX |
 | #2 PA9 (CN10-21 / D8) TX | #3 PA10 (CN10-33 / D2) RX |
 | #3 PA9 (CN10-21 / D8) TX | #2 PA10 (CN10-33 / D2) RX |
 

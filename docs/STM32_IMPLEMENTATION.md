@@ -22,8 +22,10 @@ Flash2WS, HCLK72MHz, APB1=36MHz/APB2=72MHz, ADC12MHz. HSE/PLL/ADC calibration은
 | 3 | TIM3_UP→TIM3_CCR1 | — | **TIM3_UP→SPI1_DR** |
 | 4 | USART1_TX | USART1_TX | USART1_TX |
 | 5 | USART1_RX | USART1_RX | USART1_RX |
-| 6 | — | — | USART2_RX |
-| 7 | — | — | USART2_TX |
+| 6 | — | — | — |
+| 7 | — | — | — |
+
+#3↔#1은 USART3(PB10/PB11)을 사용한다. DMA1 채널 2/3을 SPI 경로에 할당하므로 #3의 USART3은 DMA ON/OFF 두 모드에서 인터럽트로 처리한다. 두 모드 비교에서 이 링크의 처리 방식은 동일하다.
 
 #3의 SPI 송신은 SPI TXE DMA 요청을 쓰지 않고 **40µs 주기의 TIM3 update 요청**으로1byte씩 SPI_DR에 쓴다. SCK는562.5kHz이고 한 byte를 전송하는 시간은약14.22µs다. 사이에약25.78µs의 여유가 생겨 Uno가 single-buffered SPDR에 다음 byte를 넣을 수 있다. DMA ON에서 이 byte pacing도 CPU 없이 동작한다. DMA OFF에서는 같은 TIM3 update ISR이 동일 주기로 SPI_DR에 쓴다. 최대 지속 payload clocking은25KB/s 미만이며 READY/CS 처리 시간을 포함하면 조금 더 낮다.
 
