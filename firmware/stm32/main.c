@@ -758,10 +758,10 @@ int main(void) {
         automatic_rate();
         button_poll();
 #endif
-        if (!command_pending && !paused) {
+        if (!command_pending) {
             if (board_ms - last_hello >= 1000)
                 hello();
-            if (board_ms - last_metrics >= 1000 && (NODE != 2 || adc_report_ready()))
+            if (!paused && board_ms - last_metrics >= 1000 && (NODE != 2 || adc_report_ready()))
                 send_metrics(false);
         }
         if (!worked)

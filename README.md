@@ -10,6 +10,7 @@
 4. [STM32 구현 상세](docs/STM32_IMPLEMENTATION.md), [Uno 구현 상세](docs/UNO_IMPLEMENTATION.md)
 5. [패킷 규격과 구현 변경점](docs/RUNTIME_CONTRACT.md)
 6. [레이저가 켜지지 않을 때: #1 단독 출력 진단](docs/LASER_TROUBLESHOOTING.md)
+7. [STM32 한 대씩 연결해 UART로 센서 진단](docs/STM32_TEMP_TEST.md)
 
 ## 기능
 

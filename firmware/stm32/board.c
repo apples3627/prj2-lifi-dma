@@ -267,7 +267,7 @@ void DMA1_Channel6_IRQHandler(void) { uart_dma_irq(6); }
 void DMA1_Channel7_IRQHandler(void) { uart_dma_irq(7); }
 
 #if NODE == 3
-#define GW_QUEUE 12u
+#define GW_QUEUE 16u /* Power of two: slot indices must survive uint8_t wrap. */
 static uint8_t gw_queue[GW_QUEUE][128], gw_rx[128], gw_head, gw_tail;
 static uint8_t gw_empty[128];
 static volatile unsigned gw_sent, gw_read;
@@ -533,7 +533,9 @@ void adc_start(uint8_t mode) {
         t->PSC = 71;
         t->ARR = 999;
         t->CCR2 = 500;
-        t->CCMR1 = 0;
+        /* PWM2 provides a rising internal OC2 edge at CCR2. PA1 stays analog. */
+        t->CCMR1 = 7u << 12;
+        t->CCER = TIM_CCER_CC2E;
         ADC1->CR2 |= 3u << 17;
         adc_period = 24000;
     } else {
@@ -543,8 +545,12 @@ void adc_start(uint8_t mode) {
         t->SR = 0;
         t->CR2 = 2u << 4;
         ADC1->CR2 |= (NODE == 2 ? 4u : 5u) << 17;
-        if (NODE == 3)
+        if (NODE == 3) {
+            /* PWM2 provides the ADC trigger at CCR4, with no GPIO remap. */
             t->CCR4 = 5000;
+            t->CCMR2 = 7u << 12;
+            t->CCER = TIM_CCER_CC4E;
+        }
         adc_period = NODE == 2 ? 1125 : 720000;
         if (NODE == 2) {
             t->CCMR1 = (6u << 4) | TIM_CCMR1_OC1PE;

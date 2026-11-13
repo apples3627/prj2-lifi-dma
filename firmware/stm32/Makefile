@@ -6,7 +6,7 @@ CC := arm-none-eabi-gcc
 CFLAGS := -mcpu=cortex-m3 -mthumb -std=c11 -Os -g3 -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -DSTM32F103xB -DNODE=$(NODE) -I$(CMSIS_INCLUDE) -I../common -I../measurement
 HEADERS := $(wildcard *.h ../common/*.h ../measurement/*.h $(CMSIS_INCLUDE)/*.h)
 SOURCES := startup.c board.c main.c ../common/prj2_protocol.c ../common/prj2_metrics.c ../common/prj2_signal.c ../measurement/stm32f103_probe.c
-.PHONY: all clean laser-test
+.PHONY: all clean laser-test temp-test
 all: $(OUT).bin
 $(OUT).elf: $(SOURCES) $(HEADERS) board.h linker.ld ../common/prj2_protocol.h ../common/prj2_signal.h ../common/prj2_twiddle.inc
 	mkdir -p $(ROOT)/build
@@ -21,5 +21,12 @@ $(ROOT)/build/stm32-node1-laser-test.elf: laser_test.c linker.ld $(HEADERS)
 	arm-none-eabi-size $@
 $(ROOT)/build/stm32-node1-laser-test.bin: $(ROOT)/build/stm32-node1-laser-test.elf
 	arm-none-eabi-objcopy -O binary $< $@
+temp-test: $(OUT)-temp-test.bin
+$(OUT)-temp-test.elf: temp_test.c linker.ld $(HEADERS)
+	mkdir -p $(ROOT)/build
+	$(CC) $(CFLAGS) -nostdlib -Wl,--gc-sections -Tlinker.ld temp_test.c -lgcc -o $@
+	arm-none-eabi-size $@
+$(OUT)-temp-test.bin: $(OUT)-temp-test.elf
+	arm-none-eabi-objcopy -O binary $< $@
 clean:
-	rm -f $(OUT).elf $(OUT).bin $(OUT).map
+	rm -f $(OUT).elf $(OUT).bin $(OUT).map $(OUT)-temp-test.elf $(OUT)-temp-test.bin

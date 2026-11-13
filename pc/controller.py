@@ -297,15 +297,13 @@ class Controller:
             else:
                 self.start_auto()
             return
-        if (
-            f.type != ACK
-            or f.source != 3
-            or f.run != self.state.run_id
-            or not self.pending
-        ):
+        if f.type != ACK or f.source != 3 or not self.pending:
             return
         cid, state, reason, applied = parse_ack(f.data)
         p = self.pending
+        status_probe = p.get("status_probe", False)
+        if not status_probe and f.run != self.state.run_id:
+            return
         if cid != p["id"] or state == ACK_PENDING:
             return
         if state == ACK_FAILED:
@@ -317,9 +315,12 @@ class Controller:
                 return
             self.abort(f"Command {cid} rejected (reason {reason})")
             return
-        if state != ACK_APPLIED or applied != p["frame"].epoch:
+        if state != ACK_APPLIED or (not status_probe and applied != p["frame"].epoch):
             return
         self.pending = None
+        if status_probe:
+            self.status = "#3 상태 조회 응답 수신"
+            return
         self.bound = True
         if p["op"] == SET_MODE:
             self.state.mode = p["mode"]
@@ -497,6 +498,25 @@ class Controller:
             self.cancel("Manual control interrupted comparison", send_stop=False)
         self.enqueue(op, mode, rate)
 
+    def probe_status(self):
+        if (
+            self.transport is None
+            or (self.auto and self.stage != "hello")
+            or self.pending
+            or self.queue
+        ):
+            return
+        self.enqueue(GET_STATUS)
+        self.queue[-1]["status_probe"] = True
+        self.status = "#3 상태 조회 중"
+
+    def missing_hellos(self, now):
+        return {
+            node
+            for node in (1, 2, 3, 4)
+            if now - self.state.hellos.get(node, {}).get("seen", -float("inf")) > 4
+        }
+
     def cancel(self, reason="Canceled by user", send_stop=True):
         self.auto = False
         self.stage = "idle"
@@ -571,7 +591,7 @@ class Controller:
                         ):
                             self.state.phase = "settle-overlap"
                     try:
-                        self.state.ingest(f, now)
+                        self.state.ingest(f, now, preview=not self.bound)
                     except (ValueError, struct.error) as e:
                         self.state.errors.append(str(e))
                         self.state.errors = self.state.errors[-200:]
@@ -599,7 +619,7 @@ class Controller:
         self._start_command(now)
         if self.auto:
             if self.stage == "hello":
-                if set(self.state.hellos) >= {1, 2, 3, 4}:
+                if not self.missing_hellos(now):
                     if any(
                         self.state.hellos[n]["clock_hz"]
                         != (16000000 if n == 4 else 72000000)
@@ -609,7 +629,10 @@ class Controller:
                     else:
                         self._configure()
                 elif now > self.deadline:
-                    self.abort("Missing HELLO: automatic experiment not started")
+                    missing = ", ".join(map(str, sorted(self.missing_hellos(now))))
+                    self.abort(
+                        f"Missing HELLO from nodes {missing}: automatic experiment not started"
+                    )
             elif self.stage == "settle" and now >= self.deadline:
                 self.stage = "measure"
                 self.state.phase = "measurement"
@@ -626,7 +649,7 @@ class Controller:
             and not self.bound
             and not self.pending
             and not self.queue
-            and set(self.state.hellos) >= {1, 2, 3, 4}
+            and not self.missing_hellos(now)
         ):
             self.enqueue(SET_MODE, 1)
 

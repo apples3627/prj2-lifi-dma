@@ -1,0 +1,31 @@
+#!/bin/sh
+set -eu
+
+project_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+node=${1:-}
+serial=${2:-}
+
+case "$node" in
+    1|2|3) ;;
+    *) echo "Usage: sh scripts/flash_stm32_temp_test 1|2|3 [STLINK_SERIAL]" >&2; exit 2 ;;
+esac
+case "$serial" in
+    *[!A-Za-z0-9_-]*) echo "Invalid ST-LINK serial." >&2; exit 2 ;;
+esac
+[ "$#" -le 2 ] || exit 2
+
+if [ ! -f "$project_dir/.deps/cmsis/manifest.json" ]; then
+    python3 "$project_dir/scripts/fetch_cmsis.py"
+fi
+make -C "$project_dir/firmware/stm32" NODE="$node" temp-test
+
+firmware="$project_dir/build/stm32-node$node-temp-test.elf"
+if [ -n "$serial" ]; then
+    set -- -c "adapter serial $serial"
+else
+    echo "Connect only NUCLEO node $node. Flashing its standalone sensor test."
+    set --
+fi
+openocd -f interface/stlink.cfg "$@" -f target/stm32f1x.cfg \
+    -c "program {$firmware} verify reset exit"
+echo 'Open the STM32 ST-LINK serial port at 115200 baud, 8N1.'

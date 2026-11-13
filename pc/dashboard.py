@@ -44,6 +44,23 @@ class Dashboard:
         layout.addWidget(self.banner)
         self.status = QtWidgets.QLabel()
         layout.addWidget(self.status)
+        connections = QtWidgets.QHBoxLayout()
+        layout.addLayout(connections)
+        self.node_status = {}
+        for node, name in enumerate(
+            ("#1 송신", "#2 수신", "#3 분석", "Uno 게이트웨이"), 1
+        ):
+            card = QtWidgets.QGroupBox(name)
+            box = QtWidgets.QVBoxLayout(card)
+            label = QtWidgets.QLabel("수신 대기")
+            label.setWordWrap(True)
+            label.setMinimumHeight(38)
+            box.addWidget(label)
+            connections.addWidget(card, 1)
+            self.node_status[node] = label
+        self.probe = QtWidgets.QPushButton("#3 상태 조회")
+        self.probe.clicked.connect(self.engine.probe_status)
+        connections.addWidget(self.probe)
         controls = QtWidgets.QHBoxLayout()
         layout.addLayout(controls)
         self.mode = QtWidgets.QComboBox()
@@ -52,6 +69,7 @@ class Dashboard:
         self.rate = QtWidgets.QComboBox()
         self.rate.addItems(["Low 1 kbit/s", "Mid 2 kbit/s", "High 4 kbit/s"])
         self.amc = QtWidgets.QCheckBox("Adaptive rate")
+        self.cluster_controls = [self.mode, self.rate, self.amc]
         controls.addWidget(self.mode)
         controls.addWidget(self.rate)
         controls.addWidget(self.amc)
@@ -70,6 +88,8 @@ class Dashboard:
             button = QtWidgets.QPushButton(label)
             button.clicked.connect(lambda checked=False, fn=action: fn())
             controls.addWidget(button)
+            if label in ("자동 DMA/IRQ 비교", "CPU 기준 보정", "지터 진단"):
+                self.cluster_controls.append(button)
         plots = QtWidgets.QGridLayout()
         layout.addLayout(plots)
         self.wave = pg.PlotWidget(title="ADC waveform · 256 samples · 64 kS/s")
@@ -102,7 +122,9 @@ class Dashboard:
             bar.setFormat("N/A — calibration required")
             box.addWidget(bar)
             bars.addWidget(group)
-            self.bars.append(bar)
+            reason = QtWidgets.QLabel("측정 데이터 대기")
+            box.addWidget(reason)
+            self.bars.append((bar, reason))
         self.loss = QtWidgets.QLabel()
         self.loss.setWordWrap(True)
         layout.addWidget(self.loss)
@@ -118,9 +140,33 @@ class Dashboard:
     def tick(self):
         self.engine.tick()
         state = self.engine.state
-        self.status.setText(
-            self.engine.status + " · nodes " + ",".join(map(str, sorted(state.hellos)))
+        self.status.setText(self.engine.status)
+        now = time.monotonic()
+        live = {n for n, seen in state.last_frame.items() if now - seen <= 4}
+        missing = self.engine.missing_hellos(now)
+        ready = not missing and self.engine.transport is not None
+        for control in self.cluster_controls:
+            control.setEnabled(ready)
+            control.setToolTip(
+                "" if ready else "모든 보드의 시작 신호(HELLO)가 필요합니다."
+            )
+        self.probe.setEnabled(
+            self.engine.transport is not None and not self.engine.pending
         )
+        for n, label in self.node_status.items():
+            age = now - state.last_frame[n] if n in state.last_frame else None
+            if n in live:
+                message = f"● 데이터 수신 · {age:.1f}초 전"
+                if n in missing:
+                    message += "\n시작 신호 대기"
+            elif age is not None:
+                message = f"◌ 최근 데이터 없음 · {age:.0f}초 전"
+            else:
+                message = "◌ 데이터 수신 대기"
+            optical = state.last_optical_ok
+            if n == 1 and n not in live and optical is not None and now - optical <= 4:
+                message += "\n#2에서 광 프레임 CRC OK"
+            label.setText(message)
         for widget, value in ((self.mode, state.mode), (self.rate, state.rate)):
             if not self.engine.pending:
                 widget.blockSignals(True)
@@ -135,40 +181,72 @@ class Dashboard:
         if state.fft:
             _, y, meta = state.fft
             self.fft_curve.setData(np.arange(len(y)) * meta["fs"] / 256, y)
-        for n, bar in enumerate(self.bars, 1):
-            row = state.metrics.latest.get(n, {})
+        metrics = state.metrics if self.engine.bound else state.preview_metrics
+        for n, (bar, reason) in enumerate(self.bars, 1):
+            row = metrics.latest.get(n, {}) if n in live else {}
             value = row.get("cpu_busy_estimate_pct")
             bar.setValue(round(value) if value is not None else 0)
             bar.setFormat(
-                "N/A — invalid/missing baseline"
-                if value is None
-                else f"{value:.1f}% · {row['mode_name']}"
+                "N/A" if value is None else f"{value:.1f}% · {row['mode_name']}"
             )
-        rows = [
-            r
-            for r in state.metrics.windows[-3000:]
-            if r["node_id"] == 3 and r.get("ber") is not None
-        ]
-        if rows:
+            if value is not None:
+                reason.setText("CPU 점유율 추정")
+            elif not row:
+                reason.setText("측정 데이터 대기")
+            elif not row["baseline_loops"]:
+                reason.setText("CPU 기준 보정 필요")
+            else:
+                reason.setText("CPU 측정 무효")
+        analyzer = metrics.latest.get(3, {}) if 3 in live else {}
+        if analyzer.get("ber") is not None:
+            rows = [
+                r
+                for r in metrics.windows[-3000:]
+                if r["node_id"] == 3
+                and r["run_id"] == analyzer["run_id"]
+                and r["epoch"] == analyzer["epoch"]
+                and r.get("ber") is not None
+            ]
             self.ber_curve.setData(np.arange(len(rows)), [r["ber"] for r in rows])
-            r = rows[-1]
-            self.quality.setText(
-                f"BER {r['ber']:.3g} · bits {r['compared_bits']:,} · errors {r['error_bits']} · missing {r['missing_frames']} · coverage {r['coverage']} · zero-error 95% upper {r['ber_95_upper'] if r['ber_95_upper'] is not None else 'N/A'} · SNR {r['snr_db'] if r['snr_db'] is not None else 'N/A'} dB"
-            )
+            r = analyzer
+            quality = f"BER {r['ber']:.3g} · 비교 {r['compared_bits']:,} bit · 오류 {r['error_bits']} · 누락 {r['missing_frames']}"
+            if r["ber_95_upper"] is not None:
+                quality += f" · 95% 상한 {r['ber_95_upper']:.3g}"
+            if r["snr_db"] is not None:
+                quality += f" · SNR {r['snr_db']:.1f} dB"
+        else:
+            self.ber_curve.setData([], [])
+            if 1 not in live:
+                quality = "BER 대기 · #1 유선 송신 참조 확인 필요"
+            elif not analyzer:
+                quality = "BER 대기 · #3 측정 데이터 확인 필요"
+            elif not analyzer["validity_flags"] & 8:
+                quality = "BER 무효 · #3 참조 데이터 또는 전송 오류 확인"
+            else:
+                quality = "BER 대기 · 비교할 광 수신 프레임 없음"
+        if analyzer:
+            quality += f" · #3 조도 ADC {analyzer['ambient_adc']}"
+        self.quality.setText(quality)
         if state.payload:
             p = state.payload
             self.payload.setText(
                 f"Restored {'TEST PRBS' if p['status'] & 16 else 'SENSOR'} payload · seq {p['seq']} · CRC {'OK' if p['status'] & 4 else 'FAIL'} · {p['raw']}"
                 + (
                     f" · X/Y={p['sensors'][0]}/{p['sensors'][1]} TempADC={p['sensors'][2]} Encoder={p['sensors'][3]}"
-                    if not p["status"] & 16
+                    if p["status"] & 4 and not p["status"] & 16
                     else ""
                 )
             )
-        r = state.metrics.latest.get(2, {})
+        r = metrics.latest.get(2, {}) if 2 in live else {}
+        jitter = metrics.latest_diagnostic.get(2, {}).get("jitter_std_ns")
         shown = lambda key: "N/A" if r.get(key) is None else f"{r[key]:.3g}"
         self.loss.setText(
-            f"RX acquisition drop: {shown('acquisition_drop_pct')}% · consumer drop: {shown('consumer_drop_pct')}% · trigger jitter std: {shown('jitter_std_ns')} ns · wire parser errors: {self.engine.parser.errors}. N/A는 미측정/무효이며 0이 아닙니다."
+            f"RX acquisition drop: {shown('acquisition_drop_pct')}% · consumer drop: {shown('consumer_drop_pct')}% · 시리얼 파싱 오류 {self.engine.parser.errors}"
+            + (
+                f" · 트리거 지터 {jitter:.3g} ns"
+                if jitter is not None
+                else " · 트리거 지터 대기 · 지터 진단 필요"
+            )
         )
         if state.last_report:
             self.files.setText(str(state.last_report.resolve()))

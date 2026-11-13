@@ -172,6 +172,7 @@ class MetricsStore:
         self.fragments = {}
         self.windows = []
         self.latest = {}
+        self.latest_diagnostic = {}
         self.incomplete = 0
         self.invalid = 0
         self.trimmed = 0
@@ -270,7 +271,10 @@ class MetricsStore:
                     * scale,
                 )
         self.windows.append(m)
-        self.latest[f.source] = m
+        if f.flags & 2:
+            self.latest_diagnostic[f.source] = m
+        else:
+            self.latest[f.source] = m
         if len(self.windows) > 20000:
             self.windows.pop(0)
             self.trimmed += 1
@@ -282,8 +286,11 @@ class AppState:
         self.run_id = run_id
         self.simulated = simulated
         self.metrics = MetricsStore()
+        self.preview_metrics = MetricsStore()
         self.captures = CaptureAssembler()
         self.hellos = {}
+        self.last_frame = {}
+        self.last_optical_ok = None
         self.wave = None
         self.fft = None
         self.payload = None
@@ -296,7 +303,9 @@ class AppState:
         self.context = {}
         self.last_report = None
 
-    def ingest(self, f, now):
+    def ingest(self, f, now, *, preview=False):
+        if f.source in (1, 2, 3, 4):
+            self.last_frame[f.source] = now
         if f.type == HELLO and len(f.data) == 12:
             boot, version, caps, clock = struct.unpack("<IHHI", f.data)
             if f.source in (1, 2, 3, 4) and version == 1:
@@ -308,12 +317,18 @@ class AppState:
                     seen=now,
                 )
             return
-        if f.run != self.run_id:
+        # Display incoming captures before a session is negotiated. Keep
+        # experiment counters and control state tied to the negotiated run.
+        if f.run != self.run_id and not (
+            preview and f.type in (WAVE, FFT, RX_CANDIDATE, METRICS, TX_REFERENCE)
+        ):
             return
         if f.type == TX_REFERENCE and len(f.data) == 22 and f.data[4] <= 2:
             self.rate = f.data[4]
             return
         if f.type == RX_CANDIDATE and len(f.data) == 36:
+            if f.source == 2 and f.data[16] & 4:
+                self.last_optical_ok = now
             self.payload = {
                 "seq": struct.unpack_from("<I", f.data, 4)[0],
                 "status": struct.unpack_from("<H", f.data, 16)[0],
@@ -322,6 +337,8 @@ class AppState:
             }
             return
         if f.type == METRICS:
+            if preview:
+                return self.preview_metrics.add(f, now, "live", self.rate, -1)
             return self.metrics.add(f, now, self.phase, self.rate, self.trial)
         if f.type in (WAVE, FFT):
             result = self.captures.add(f, now)
