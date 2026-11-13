@@ -1,0 +1,91 @@
+"""Live sensor readings from the existing telemetry frames."""
+
+from PySide6 import QtWidgets
+
+
+class SensorTab(QtWidgets.QWidget):
+    def __init__(self):
+        super().__init__()
+        grid = QtWidgets.QGridLayout(self)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+        self.values = {}
+        for index, (key, title) in enumerate(
+            (
+                ("light", "#3 조도 센서"),
+                ("joystick", "#1 조이스틱"),
+                ("flame", "#2 Flame 센서 · KY-026"),
+                ("emitter", "#1 광원 · D12 / PA6"),
+            )
+        ):
+            card = QtWidgets.QGroupBox(title)
+            box = QtWidgets.QVBoxLayout(card)
+            value = QtWidgets.QLabel("데이터 대기")
+            value.setWordWrap(True)
+            value.setStyleSheet("font-size: 17px")
+            box.addWidget(value)
+            self.values[key] = value
+            if key == "emitter":
+                self.emitter = QtWidgets.QComboBox()
+                self.emitter.addItems(["연결한 광원 선택", "IR 송신기", "레이저"])
+                box.addWidget(self.emitter)
+                box.addWidget(
+                    QtWidgets.QLabel(
+                        "광원 이름은 직접 선택합니다. 송신 상태는 수신 프레임으로 확인합니다."
+                    )
+                )
+            box.addStretch()
+            grid.addWidget(card, index // 2, index % 2)
+
+    @staticmethod
+    def age_label(now, received):
+        age = max(0, now - received)
+        return (
+            f"{age:.1f}초 전" if age <= 4 else f"수신 끊김 · 마지막 값 {age:.0f}초 전"
+        )
+
+    def update_readings(self, state, metrics, now):
+        light = metrics.latest.get(3)
+        if light is not None:
+            self.values["light"].setText(
+                f"ADC {light['ambient_adc']} / 4095\n"
+                f"{self.age_label(now, light['received_s'])}"
+            )
+        else:
+            self.values["light"].setText("#3 조도 데이터 대기")
+
+        if state.joystick is not None:
+            x, y, pressed, seen = state.joystick
+            self.values["joystick"].setText(
+                f"X {x} / 4095    Y {y} / 4095\n"
+                f"스위치 {'눌림' if pressed else '해제'} · 광 복조 CRC OK\n"
+                f"{self.age_label(now, seen)}"
+            )
+        if state.payload and state.payload["status"] & 16:
+            self.values["joystick"].setText("PRBS 시험 중 · 조이스틱 값 대기")
+        elif state.joystick is None:
+            self.values["joystick"].setText("CRC를 통과한 센서 프레임 대기")
+
+        if state.wave is not None:
+            _, samples, meta = state.wave
+            low, high = int(samples.min()), int(samples.max())
+            clipping = " · ADC 상한 도달" if high == 4095 else ""
+            self.values["flame"].setText(
+                f"최근 ADC {int(samples[-1])} / 4095\n"
+                f"256점 범위 {low}~{high} · 변화폭 {high - low}{clipping}\n"
+                f"{self.age_label(now, meta['received_s'])}"
+            )
+        else:
+            self.values["flame"].setText("#2 ADC 파형 대기")
+
+        evidence = []
+        if state.last_tx_reference is not None:
+            seq, seen = state.last_tx_reference
+            evidence.append(f"#1 유선 송신 참조 {seq} · {self.age_label(now, seen)}")
+        if state.last_optical_ok is not None:
+            evidence.append(
+                f"#2 광 수신 CRC OK · {self.age_label(now, state.last_optical_ok)}"
+            )
+        self.values["emitter"].setText(
+            "\n".join(evidence) or "송신 참조 또는 광 수신 대기"
+        )

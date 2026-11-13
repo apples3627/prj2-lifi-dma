@@ -20,6 +20,8 @@ python -m pc.dashboard --port /dev/cu.usbmodemXXXX --baud 500000 --no-auto
 
 ## 화면
 
+`센서 및 광원` 탭에서 #3 조도 ADC, #1 조이스틱 X/Y와 스위치, #2 KY-026의 최근 ADC와 파형 범위·변화폭을 확인한다. 각 값에 마지막 수신 시점이 표시된다. 조이스틱은 CRC를 통과한 일반 센서 프레임을 사용하며 PRBS 시험 중에는 대기 상태를 표시한다. IR 송신기와 레이저는 D12(PA6)를 공유한다. 연결한 종류를 화면에서 직접 선택하고, #1 송신 참조와 #2 광 수신 CRC로 동작을 확인한다. 광출력 세기는 측정하지 않는다.
+
 -256점 시간 파형: 연속 ADC snapshot, Fs64kHz.
 -256점 FFT:0~32kHz,250Hz 간격, firmware의 Hann/DFT/N 스케일.
 -분석 노드 BER 추이, 비교 bit 수, 오류 수, 누락, 정렬 coverage, 오류0일 때95%상한3/N.

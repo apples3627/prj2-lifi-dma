@@ -291,6 +291,8 @@ class AppState:
         self.hellos = {}
         self.last_frame = {}
         self.last_optical_ok = None
+        self.last_tx_reference = None
+        self.joystick = None
         self.wave = None
         self.fft = None
         self.payload = None
@@ -323,17 +325,27 @@ class AppState:
             preview and f.type in (WAVE, FFT, RX_CANDIDATE, METRICS, TX_REFERENCE)
         ):
             return
-        if f.type == TX_REFERENCE and len(f.data) == 22 and f.data[4] <= 2:
+        if (
+            f.type == TX_REFERENCE
+            and f.source == 1
+            and len(f.data) == 22
+            and f.data[4] <= 2
+        ):
             self.rate = f.data[4]
+            self.last_tx_reference = (struct.unpack_from("<I", f.data)[0], now)
             return
         if f.type == RX_CANDIDATE and len(f.data) == 36:
-            if f.source == 2 and f.data[16] & 4:
+            status = struct.unpack_from("<H", f.data, 16)[0]
+            sensors = struct.unpack("<HHHhHHI", f.data[19:35])
+            if f.source == 2 and status & 4:
                 self.last_optical_ok = now
+                if not status & 16 and f.data[18] == 16 and max(sensors[:2]) <= 4095:
+                    self.joystick = (*sensors[:2], bool(sensors[4] & 1), now)
             self.payload = {
                 "seq": struct.unpack_from("<I", f.data, 4)[0],
-                "status": struct.unpack_from("<H", f.data, 16)[0],
+                "status": status,
                 "raw": f.data[19:35].hex(),
-                "sensors": struct.unpack("<HHHhHHI", f.data[19:35]),
+                "sensors": sensors,
             }
             return
         if f.type == METRICS:
@@ -344,6 +356,7 @@ class AppState:
             result = self.captures.add(f, now)
             if result:
                 if result[0] == "wave":
+                    result[2]["received_s"] = now
                     self.wave = result
                 else:
                     self.fft = result

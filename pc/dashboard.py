@@ -90,6 +90,15 @@ class Dashboard:
             controls.addWidget(button)
             if label in ("자동 DMA/IRQ 비교", "CPU 기준 보정", "지터 진단"):
                 self.cluster_controls.append(button)
+        from .sensor_tab import SensorTab
+
+        self.tabs = QtWidgets.QTabWidget()
+        layout.addWidget(self.tabs, 1)
+        analysis = QtWidgets.QWidget()
+        layout = QtWidgets.QVBoxLayout(analysis)
+        self.tabs.addTab(analysis, "통신 분석")
+        self.sensor_tab = SensorTab()
+        self.tabs.addTab(self.sensor_tab, "센서 및 광원")
         plots = QtWidgets.QGridLayout()
         layout.addLayout(plots)
         self.wave = pg.PlotWidget(title="ADC waveform · 256 samples · 64 kS/s")
@@ -182,6 +191,7 @@ class Dashboard:
             _, y, meta = state.fft
             self.fft_curve.setData(np.arange(len(y)) * meta["fs"] / 256, y)
         metrics = state.metrics if self.engine.bound else state.preview_metrics
+        self.sensor_tab.update_readings(state, metrics, now)
         for n, (bar, reason) in enumerate(self.bars, 1):
             row = metrics.latest.get(n, {}) if n in live else {}
             value = row.get("cpu_busy_estimate_pct")
