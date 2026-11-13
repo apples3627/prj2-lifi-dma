@@ -80,11 +80,16 @@ static int16_t encoder_count;
 static uint8_t encoder_previous;
 #ifdef PRJ2_TX_ON_INPUT
 static bool axes_ready;
-enum { DRIVE_FORWARD = 1, DRIVE_REVERSE, DRIVE_LEFT, DRIVE_RIGHT, DRIVE_STOP };
 static uint16_t center_x, center_y;
+#ifdef PRJ2_TX_DRAW
+enum { DRAW_FRAME = 1u << 11, DRAW_PEN_DOWN = 1u << 12 };
+static uint16_t draw_x, draw_y;
+static bool draw_pen_down;
+
+static unsigned distance(uint16_t a, uint16_t b) { return a >= b ? a - b : b - a; }
+#else
+enum { DRIVE_FORWARD = 1, DRIVE_REVERSE, DRIVE_LEFT, DRIVE_RIGHT, DRIVE_STOP };
 static uint8_t last_direction, last_command;
-static uint8_t raw_buttons, stable_buttons, pending_buttons;
-static uint32_t buttons_changed;
 
 static uint8_t joystick_direction(void) {
     if (!axes_ready)
@@ -101,6 +106,10 @@ static uint8_t joystick_direction(void) {
         return x < 0 ? DRIVE_LEFT : DRIVE_RIGHT;
     return y < 0 ? DRIVE_REVERSE : DRIVE_FORWARD;
 }
+#endif
+
+static uint8_t raw_buttons, stable_buttons, pending_buttons;
+static uint32_t buttons_changed;
 
 static void poll_tx_buttons(uint32_t now, uint8_t buttons) {
     if (buttons != raw_buttons) {
@@ -113,6 +122,7 @@ static void poll_tx_buttons(uint32_t now, uint8_t buttons) {
     }
 }
 #endif
+#ifndef PRJ2_TX_DRAW
 static void make_reference(void) {
     p2_frame_t f;
     frame_init(&f, P2_TX_REFERENCE, 22);
@@ -123,22 +133,47 @@ static void make_reference(void) {
         f.data[6 + i] = tx_payload[i];
     upstream(&f);
 }
+#endif
 static void tx_poll(void) {
     uint8_t ab = GPIOB->IDR & 3u;
     static const int8_t steps[16] = {0, -1, 1, 0, 1, 0, 0, -1, -1, 0, 0, 1, 0, 1, -1, 0};
     encoder_count += steps[(encoder_previous << 2) | ab];
     encoder_previous = ab;
     if (was_emitting && !optical_busy()) {
+#ifndef PRJ2_TX_DRAW
         p2_frame_t f;
         frame_init(&f, P2_TX_DONE, 4);
         p2_put32(f.data, optical_seq);
         upstream(&f);
+#endif
         was_emitting = false;
         optical_seq++;
     }
     uint16_t buttons = ((GPIOC->IDR & (1u << 1)) ? 0 : 1) |
                        ((GPIOB->IDR & (1u << 10)) ? 0 : 2);
-#ifdef PRJ2_TX_ON_INPUT
+#if defined(PRJ2_TX_DRAW)
+    poll_tx_buttons(board_ms, buttons & 1u);
+    if (paused || command_pending || test_pattern) {
+        pending_buttons = 0;
+        draw_pen_down = false;
+        return;
+    }
+    if (!axes_ready || optical_busy())
+        return;
+    bool clear = pending_buttons & 1u;
+    unsigned dx = distance(sensor[0], center_x);
+    unsigned dy = distance(sensor[1], center_y);
+    unsigned threshold = draw_pen_down ? 120u : 200u;
+    bool pen = !clear && !(stable_buttons & 1u) && (dx >= threshold || dy >= threshold);
+    bool moved = distance(sensor[0], draw_x) >= 64u || distance(sensor[1], draw_y) >= 64u;
+    if (!clear && pen == draw_pen_down && !(pen && moved))
+        return;
+    buttons = DRAW_FRAME | (pen ? DRAW_PEN_DOWN : 0) | (clear ? 1u : 0);
+    pending_buttons = 0;
+    draw_pen_down = pen;
+    draw_x = sensor[0];
+    draw_y = sensor[1];
+#elif defined(PRJ2_TX_ON_INPUT)
     poll_tx_buttons(board_ms, (buttons & 1u) | ((GPIOC->IDR & (1u << 13)) ? 0 : 4));
     uint8_t direction = joystick_direction();
     if (paused || command_pending) {
@@ -181,7 +216,9 @@ static void tx_poll(void) {
     p2_optical_packet(tx_packet, run_id, epoch, optical_seq, rate_id,
                       (board_mode ? 1 : 0) | (test_pattern ? 2 : 0) | (amc ? 4 : 0), tx_payload);
     /* Best-effort analyzer reference. Optical timing is local to this board. */
+#ifndef PRJ2_TX_DRAW
     make_reference();
+#endif
     optical_start(tx_packet, rate_id);
     was_emitting = true;
 }
@@ -376,6 +413,9 @@ static void reset_epoch(void) {
     optical_seq = 0;
 #ifdef PRJ2_TX_ON_INPUT
     pending_buttons = 0;
+#endif
+#ifdef PRJ2_TX_DRAW
+    draw_pen_down = false;
 #endif
 #elif NODE == 2
     p2_demod_init(&demod, rate_id);

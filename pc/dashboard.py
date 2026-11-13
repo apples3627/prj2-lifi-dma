@@ -90,6 +90,7 @@ class Dashboard:
             controls.addWidget(button)
             if label in ("자동 DMA/IRQ 비교", "CPU 기준 보정", "지터 진단"):
                 self.cluster_controls.append(button)
+        from .drawing_tab import DrawingTab
         from .sensor_tab import SensorTab
 
         self.tabs = QtWidgets.QTabWidget()
@@ -99,6 +100,8 @@ class Dashboard:
         self.tabs.addTab(analysis, "통신 분석")
         self.sensor_tab = SensorTab()
         self.tabs.addTab(self.sensor_tab, "센서 및 광원")
+        self.drawing_tab = DrawingTab()
+        self.tabs.addTab(self.drawing_tab, "광 조이스틱 그림판")
         plots = QtWidgets.QGridLayout()
         layout.addLayout(plots)
         self.wave = pg.PlotWidget(title="ADC waveform · 256 samples · 64 kS/s")
@@ -149,6 +152,7 @@ class Dashboard:
     def tick(self):
         self.engine.tick()
         state = self.engine.state
+        self.drawing_tab.consume(state.drawing_frames)
         self.status.setText(self.engine.status)
         now = time.monotonic()
         live = {n for n, seen in state.last_frame.items() if now - seen <= 4}

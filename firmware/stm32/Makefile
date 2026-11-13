@@ -8,6 +8,12 @@ $(error TX_ON_INPUT=1 requires NODE=1)
 endif
 OUT := $(OUT)-input-tx
 TX_FLAGS := -DPRJ2_TX_ON_INPUT=1
+else ifeq ($(TX_ON_INPUT),draw)
+ifneq ($(NODE),1)
+$(error TX_ON_INPUT=draw requires NODE=1)
+endif
+OUT := $(OUT)-draw-tx
+TX_FLAGS := -DPRJ2_TX_ON_INPUT=1 -DPRJ2_TX_DRAW=1
 endif
 CC := arm-none-eabi-gcc
 CFLAGS := -mcpu=cortex-m3 -mthumb -std=c11 -Os -g3 -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -DSTM32F103xB -DNODE=$(NODE) -I$(CMSIS_INCLUDE) -I../common -I../measurement

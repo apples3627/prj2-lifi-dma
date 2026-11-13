@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 import csv, html, json, math, struct, time
+from collections import deque
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -294,6 +295,7 @@ class AppState:
         self.last_tx_reference = None
         self.joystick = None
         self.received_message = None
+        self.drawing_frames = deque(maxlen=128)
         self.wave = None
         self.fft = None
         self.payload = None
@@ -342,6 +344,11 @@ class AppState:
                 self.last_optical_ok = now
                 if not status & 16 and f.data[18] == 16 and max(sensors[:2]) <= 4095:
                     self.joystick = (*sensors[:2], bool(sensors[4] & 1), now)
+                    if sensors[4] & (1 << 11):
+                        seq = struct.unpack_from("<I", f.data, 4)[0]
+                        self.drawing_frames.append(
+                            (f.run, f.epoch, seq, *sensors[:2], sensors[4])
+                        )
                     code = (sensors[4] >> 8) & 7
                     if 1 <= code <= 5:
                         seq = struct.unpack_from("<I", f.data, 4)[0]
