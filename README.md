@@ -9,6 +9,7 @@
 3. [PC 화면·자동 비교·보고서](docs/PC_USAGE.md)
 4. [STM32 구현 상세](docs/STM32_IMPLEMENTATION.md), [Uno 구현 상세](docs/UNO_IMPLEMENTATION.md)
 5. [패킷 규격과 구현 변경점](docs/RUNTIME_CONTRACT.md)
+6. [레이저가 켜지지 않을 때: #1 단독 출력 진단](docs/LASER_TROUBLESHOOTING.md)
 
 ## 기능
 
