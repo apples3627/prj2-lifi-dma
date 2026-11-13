@@ -74,9 +74,8 @@ static void credit(unsigned link, uint8_t type, uint32_t seq) {
 
 #if NODE == 1
 static uint8_t tx_packet[35], tx_payload[16];
-static uint32_t optical_seq, reference_at, tx_seq;
-static bool waiting_reference, was_emitting;
-static unsigned reference_retries;
+static uint32_t optical_seq;
+static bool was_emitting;
 static int16_t encoder_count;
 static uint8_t encoder_previous;
 static void make_reference(void) {
@@ -87,8 +86,7 @@ static void make_reference(void) {
     f.data[5] = 16;
     for (unsigned i = 0; i < 16; i++)
         f.data[6 + i] = tx_payload[i];
-    uart_send(0, &f);
-    reference_at = board_ms;
+    upstream(&f);
 }
 static void tx_poll(void) {
     uint8_t ab = GPIOB->IDR & 3u;
@@ -98,28 +96,13 @@ static void tx_poll(void) {
     if (was_emitting && !optical_busy()) {
         p2_frame_t f;
         frame_init(&f, P2_TX_DONE, 4);
-        p2_put32(f.data, tx_seq);
+        p2_put32(f.data, optical_seq);
         upstream(&f);
         was_emitting = false;
         optical_seq++;
     }
     if (paused || command_pending || optical_busy())
         return;
-    if (waiting_reference) {
-        if (board_ms - reference_at > 300) {
-            if (++reference_retries > 3) {
-                p2_frame_t f;
-                frame_init(&f, P2_ERROR, 6);
-                p2_put16(f.data, 100);
-                p2_put32(f.data + 2, optical_seq);
-                upstream(&f);
-                paused = true;
-                waiting_reference = false;
-            } else
-                make_reference();
-        }
-        return;
-    }
     if (test_pattern)
         p2_prbs_payload(tx_payload, optical_seq);
     else {
@@ -134,9 +117,10 @@ static void tx_poll(void) {
     }
     p2_optical_packet(tx_packet, run_id, epoch, optical_seq, rate_id,
                       (board_mode ? 1 : 0) | (test_pattern ? 2 : 0) | (amc ? 4 : 0), tx_payload);
-    waiting_reference = true;
-    reference_retries = 0;
+    /* Best-effort analyzer reference. Optical timing is local to this board. */
     make_reference();
+    optical_start(tx_packet, rate_id);
+    was_emitting = true;
 }
 #endif
 #if NODE == 2
@@ -229,23 +213,12 @@ static void analyze_candidate(p2_frame_t *f) {
         return;
     uint32_t seq = p2_u32(f->data + 4);
     reference_t *r = &refs[seq % REFERENCES];
-    if (!r->valid || r->seq != seq) {
-        r = 0;
-        unsigned count = 0;
-        for (unsigned i = 0; i < REFERENCES; i++)
-            if (refs[i].valid && !refs[i].matched && !refs[i].missing) {
-                r = &refs[i];
-                count++;
-            }
-        if (count != 1)
-            r = 0;
-    }
-    if (!r || r->matched || r->missing) {
+    if (!r->valid || r->seq != seq || r->matched || r->missing) {
         unaligned++;
         return;
     }
     uint16_t status = p2_u16(f->data + 16);
-    if (!(status & 2)) {
+    if ((status & 3u) != 3u) {
         unaligned++;
         return;
     }
@@ -336,7 +309,7 @@ static void reset_epoch(void) {
     cpu_previous = prj2_probe_snapshot();
     last_metrics = board_ms;
 #if NODE == 1
-    waiting_reference = was_emitting = false;
+    was_emitting = false;
     optical_seq = 0;
 #elif NODE == 2
     p2_demod_init(&demod, rate_id);
@@ -513,29 +486,21 @@ static void process_frame(unsigned link, p2_frame_t *f) {
         receive_command(f);
         return;
     }
-#if NODE == 1
-    if (f->run == run_id && f->epoch == epoch && f->type == P2_CREDIT && f->length == 8 &&
-        f->data[0] == P2_TX_REFERENCE && waiting_reference && p2_u32(f->data + 4) == optical_seq &&
-        !command_pending && !paused) {
-        waiting_reference = false;
-        tx_seq = optical_seq;
-        optical_start(tx_packet, rate_id);
-        was_emitting = true;
-    }
-#elif NODE == 2
+#if NODE == 2
     if (f->run == run_id && f->epoch == epoch && f->type == P2_CREDIT && f->length == 8 &&
         f->data[0] == P2_WAVE && wave_wait && p2_u32(f->data + 4) == wave_frame.seq) {
         wave_offset += wave_frame.data[16];
         wave_wait = false;
     }
-#else
+#elif NODE == 3
     if (f->type == P2_ACK && f->length == 8 && command_pending && p2_u32(f->data) == command_id &&
         f->data[4] == P2_ACK_APPLIED) {
         command_mask |= 1u << link;
         return;
     }
     if (f->type == P2_HELLO || f->type == P2_METRICS || f->type == P2_ERROR) {
-        if (f->type == P2_METRICS && f->source == 2 && f->length >= 68 && f->data[4] == 0 &&
+        if (f->type == P2_METRICS && (f->source == 1 || f->source == 2) && f->run == run_id &&
+            f->epoch == epoch && f->length >= 68 && f->data[4] == 0 &&
             !(p2_u32(f->data + 64) & 8))
             reference_valid = false;
         if (!gateway_send(f))
@@ -545,8 +510,6 @@ static void process_frame(unsigned link, p2_frame_t *f) {
     if (f->run != run_id || f->epoch != epoch)
         return;
     if (f->type == P2_TX_REFERENCE && f->length == 22) {
-        if (paused || command_pending)
-            return;
         uint32_t seq = p2_u32(f->data);
         reference_t *r = &refs[seq % REFERENCES];
         if (!r->valid || r->seq != seq) {
@@ -558,7 +521,8 @@ static void process_frame(unsigned link, p2_frame_t *f) {
             for (unsigned i = 0; i < 16; i++)
                 r->payload[i] = f->data[6 + i];
         }
-        credit(link, P2_TX_REFERENCE, seq);
+        if (!paused && !command_pending)
+            credit(link, P2_TX_REFERENCE, seq); /* Compatibility with older TX firmware. */
         if (board_ms - reference_forwarded >= 1000) {
             gateway_send(f);
             reference_forwarded = board_ms;
@@ -566,7 +530,9 @@ static void process_frame(unsigned link, p2_frame_t *f) {
     } else if (f->type == P2_TX_DONE && f->length == 4) {
         uint32_t seq = p2_u32(f->data);
         reference_t *r = &refs[seq % REFERENCES];
-        if (r->valid && r->seq == seq && !r->done) {
+        if (!r->valid || r->seq != seq) {
+            reference_valid = false;
+        } else if (!r->done) {
             r->done = true;
             r->deadline = board_ms + 1000;
             confirmed++;

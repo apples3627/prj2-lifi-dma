@@ -35,7 +35,7 @@ Flash2WS, HCLK72MHz, APB1=36MHz/APB2=72MHz, ADC12MHz. HSE/PLL/ADC calibration은
 
 수신기는 칩당32/16/8개의 sampling phase와 두 Manchester pairing phase를 추적하여 preamble/sync를 찾는다. 같은 광 frame의 위상별 중복 후보는 제거한다. CRC 실패 payload도 후보로 보낸다. 이 구현은 고정된 세 속도와 짧은 프레임에 맞춘 것으로, 긴 패킷의 clock recovery PLL이나 FEC는 포함하지 않는다. 센서 응답/포화/조준은 실제 검증 대상이다.
 
-#3은32개의 유선 reference ledger를 관리한다. 실제 TX_DONE을 받은 frame만 전송 분모에 넣고1초 deadline 후 미수신을 확정한다. payload가 정렬 가능한 경우 CRC 실패여도 BER에 포함한다. 정렬 불가능 후보는 BER 분모에서 제외하고 unaligned로 알린다. 유선 손상/누락이나 수신 표본 손실이 확인되면 reference valid를 내린다.
+#1은 부팅 후 #3의 응답을 기다리지 않고 광 송신을 시작한다. TX_REFERENCE와 TX_DONE은 각각 UART 송신 큐에 등록을 시도한다. #3은32개의 유선 reference ledger를 관리한다. 참조와 TX_DONE을 모두 받은 frame을 전송 분모에 넣고1초 deadline 후 미수신을 확정한다. payload가 정렬 가능한 경우 CRC 실패여도 BER에 포함한다. 정렬 불가능 후보는 BER 분모에서 제외하고 unaligned로 알린다. 유선 손상/누락이나 수신 표본 손실이 확인되면 reference valid를 내린다.
 
 FFT는 DC 제거→periodic Hann→radix2 Q15 twiddle, 단계별 /2 scaling,129bin magnitude다. 출력 scale_q=0이며 ADC code 기준 windowed DFT/N 크기다. OOK SNR은 원본 chip과 정렬된 파형 중앙 표본의 ON/OFF 평균/분산으로 계산한다. 정렬·표본 수·포화 조건이 맞지 않으면 N/A다.
 

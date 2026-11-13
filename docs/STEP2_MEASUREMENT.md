@@ -186,7 +186,7 @@ end_to_end_sample_missing = E - C
 
 ### 무선 frame loss
 
-#3은 ACK된 TX_REFERENCE를 최대64개 outstanding ledger에 보관하고 실제 `TX_DONE`을 받은 프레임만 denominator에 넣는다. #2 후보와 matching을 기다린 후 `max(3×frame_duration,1s)` deadline에서 missing/unaligned를 확정한다. 마지막 프레임 뒤에도 이 기간을 기다린다. ACK 유실, 기준 정보 자체의 유실, 분석 링크 중단이면 광 손실로 오인하지 않고 실험 invalid/reference_missing으로 표시한다.
+#3은 TX_REFERENCE를 최대32개 보관한다. 참조와 `TX_DONE`을 모두 확인한 프레임을 송신 분모에 넣고, 수신 후보를 1초 동안 기다린다. 참조가 누락된 프레임의 `TX_DONE`을 받으면 해당 구간의 참조 유효성을 해제한다.
 
 ```text
 wireless_missing_rate = missing_optical_frames / confirmed_optical_TX_frames

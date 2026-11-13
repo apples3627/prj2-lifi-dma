@@ -159,9 +159,9 @@ SRAM 예산 목표: #1 ≤12 KB, #2 ≤14 KB, #3 ≤15 KB의 전역/힙 없는 �
 
 35B×8=280 data bits, Manchester 560chips, 뒤에 8 dark chips guard. Low/Mid/High의 최대 프레임률은 약3.52/7.04/14.08 fps. 1 kHz 센서 수집과 무선 프레임 전송률은 별개이며, 각 광 프레임은 최신 센서 snapshot을 싣는다.
 
-TX는 전송 전에 동일 payload와 optical_seq를 유선 `TX_REFERENCE`로 #3에 전송하고 ACK를 받은 뒤 광 프레임을 내보낸다. 이후 `TX_DONE`으로 실제 광 송출 종료를 알린다. 유선 지연 시 무한히 큐를 쌓지 않고 송신 일정을 늦추며 별도 `source_backpressure`로 보고한다. BER 비교 기준이 아직 없는 광 프레임을 먼저 보내지 않는다.
+TX는 전송 전에 같은 payload와 optical_seq를 담은 `TX_REFERENCE`를 UART 송신 큐에 넣고 광 프레임을 시작한다. 광 송출이 끝나면 `TX_DONE`을 보낸다. UART 큐가 찼을 때는 유선 송신 실패를 기록하며 광 송신은 계속한다. #3은 같은 run·epoch·optical_seq의 참조가 있는 수신 프레임을 BER에 사용한다.
 
-RX는 preamble로 저/고 레벨과 chip 위상을 추정하고 sync를 검출한다. 채널 극성이 반대면 보정한다. bit/칩 중심의 여러 ADC 표본을 평균하고 Manchester 전이 유효성을 검사한다. CRC가 실패해도 **고정 길이 raw payload 후보**를 #3에 전달한다. 손상된 header 때문에 run/epoch/seq를 신뢰할 수 없는 후보는 BER에 강제로 포함하지 않는다. 후보 프레임은 TX 송출 순서·타임윈도우·예상 고정 길이로 유일하게 정렬되는 경우만 비교한다.
+RX는 preamble로 저/고 레벨과 chip 위상을 추정하고 sync를 검출한다. 채널 극성이 반대면 보정한다. bit/칩 중심의 여러 ADC 표본을 평균하고 Manchester 전이 유효성을 검사한다. CRC가 실패해도 **고정 길이 raw payload 후보**를 #3에 전달한다. 손상된 header 때문에 run/epoch/seq를 신뢰할 수 없는 후보는 BER에 강제로 포함하지 않는다. 후보 프레임은 광 헤더의 run·epoch·optical_seq가 송신 참조와 일치할 때 비교한다.
 
 TIM3 PWM mode1에서 CCR1=0은 OFF, CCR1=ARR+1은 ON. CCR preload의 1 update 지연을 반영한다: timer 정지→첫 chip CCR 기록→UDE=0에서 UG→둘째 chip preload→DMA 소스는 셋째 chip부터. 마지막에는 dark guard를 넣고 마지막 실제 출력이 끝나기 전 DMA TC만 보고 다음 프레임으로 바꾸지 않는다. 초기 UG는 광 출력·표본 계수 시작 전에 발생시킨다.
 
@@ -208,7 +208,7 @@ WAVE는 18B metadata+43×2B=104B다. 256점은 **6프레임(43×5+41)** 으로 �
 ### 흐름 제어·오류 복구
 
 - #3은 UART 상대에게 허용 프레임 수 credit를 부여한다. 단위는 최악 길이128B 예약이다. RX 링버퍼 공간을 확보한 후에만 credit를 늘린다. UART 양방향 control에는 독립 예약 큐/credit를 둬 데이터 큐가 명령을 막지 않게 한다.
-- TX_REFERENCE, CONTROL, ACK 상태는 ACK+timeout+최대3회 재전송한다. 같은 command_id는 두 번 적용하지 않는다. ACK가 없으면 link error로 실험을 중지/무효화한다.
+- PC의 CONTROL은 응답이 없을 때 같은 command_id로 최대3회 시도한다. 같은 명령은 한 번만 적용한다. TX_REFERENCE와 TX_DONE은 한 번씩 큐 등록을 시도한다.
 - 파형은 실시간 표시용이다. credit 부족 시 새 snapshot 생성을 생략하고 `scope_skipped`를 올린다. 이미 약속한 capture 일부를 잃으면 transport/capture drop이다.
 - Uno READY는 **현재 cell 전체 128B 저장 공간을 예약**한 뒤에만 high. #3은 high 확인→CS low→128B 전송→CS high. Uno는 시작 시 READY low로 내리고, CRC 검증/PC ring 등록 이후 다시 준비한다. 중간 READY 변화로 현재 cell을 잘라서는 안 된다.
 - Uno MISO에는 시작 전에 준비된 이전 상태/명령 cell이 실린다. 현재 수신의 ACK는 다음 cell에서 반환한다. #3은 데이터가 없어도 최대10ms마다 준비된 Uno에 빈 poll cell을 보낸다. 따라서 PC→Uno→#3 명령도 전달된다.

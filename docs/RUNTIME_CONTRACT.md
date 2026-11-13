@@ -13,7 +13,7 @@ Step1/2의 wire 규격을 구현한다. 이 파일은 세 펌웨어/PC 사이의
 - WAVE: `<IIIHHBB` capture_id,first_sample_index,fs,total256,offset,count<=43,format0 + uint16 samples. FFT: `<IIHHBBH` capture_id,fs,n256,first_bin,count<=44,format0,scale_q + uint16 magnitudes. magnitude physical amplitude = value / 2**scale_q; 기본scale0.
 - RX_CANDIDATE: `<IIIIHB` candidate_id,optical_seq,start_sample_index,chip_period_q16,status,len16 +payload16+crc8. status bit0 header_valid,bit1 aligned,bit2 crc_ok,bit3 inverted optical polarity.
 - TX_REFERENCE `<IBB` optical_seq,rate,len16 +payload16. TX_DONE `<I` optical_seq.
-- CREDIT payload `<BBHI`: stream_type,reserved,credit_frames,last_accepted_seq. credit는 교환마다 새 절대 잔여 허용량(중복 합산 금지), ACK 대상으로TX_REFERENCE seq를 지정한다.
+- CREDIT payload `<BBHI`: stream_type,reserved,credit_frames,last_accepted_seq. credit는 교환마다 새 절대 잔여 허용량(중복 합산 금지), WAVE 응답에는 transport_seq를 사용한다.
 - default: DMA,Low,AMC off until system ready; ADC64k, PC500k, SPI562.5k, UART1M. #3 button toggles through same coordinator. no HAL/LL/Arduino core.
 - Runtime reports/빌드산출물/테스트 fixture는 GitHub에 추적하지 않는다. 실행 소스·빌드/설치도구·사용문서만 추적한다.
 
@@ -25,7 +25,7 @@ Step1/2의 wire 규격을 구현한다. 이 파일은 세 펌웨어/PC 사이의
 - CONTROL opcode10은 #3→PC 버튼의 자동실험 시작/취소 요청이며 PC→보드 명령으로는 허용하지 않는다.
 - STOP/GET_STATUS/START는 epoch를 증가시키지 않는다. STOP은 counter/ledger를 보존하여 tail deadline을 기다린다. SET_MODE/SET_RATE/보정/시험/적응/진단은 새epoch를 적용한다.
 - RX_CANDIDATE status bit4는 PRBS payload 표시다. SNR/capture 매핑은 나머지 규격을 유지한다.
-- CREDIT_ACK의 TX_REFERENCE last_accepted_seq는 optical_seq다. WAVE는 transport_seq를 ACK한다. WAVE는한 frame씩 stop-and-wait,100ms timeout최대3회재전송.
+- #1은 TX_REFERENCE와 TX_DONE을 best-effort로 보내며 부팅 후 독립적으로 광 송신한다. #3은 구버전 송신기 호환을 위해 TX_REFERENCE의 optical_seq를 CREDIT_ACK로 회신한다. WAVE는 transport_seq를 ACK한다. WAVE는한 frame씩 stop-and-wait,100ms timeout최대3회재전송.
 - METRICS1Hz/노드,파형최대20Hz,FFT최대10Hz. PC로 reference 복사는최대1Hz이며 #1→#3 reference는모든 frame에존재한다. UART 원본 채널은1Mbaud.
 - Uno는 telemetry bytes와CRC를 그대로 PC에 전달한다. telemetry CRC검증은PC가 수행하며 PC→보드 CONTROL은Uno에서도검증한다.
 - HELLO.boot_id는 현재 STM32의 device ID-derived 식별값이며 Uno는고정1이다. 재부팅마다 고유한 nonce를 보장하지 않는다. 시험 중 재부팅은run/epoch/순번/ACK 불일치로무효화하고 새실험을시작한다.
