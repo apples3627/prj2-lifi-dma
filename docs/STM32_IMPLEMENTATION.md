@@ -79,7 +79,7 @@ CALIBRATE는 노드1/2에서 동시에3개의1초 idle baseline을 구한 뒤 #3
 
 ## 대역폭과 범위
 
-파형은최대256점×20Hz, FFT는최대10Hz, 세 노드 METRICS는각1Hz다. 원본 reference는 #3에 매 frame 전달하지만 PC에는최대1Hz만 복사한다. 복원 payload는 매 frame PC로 전달한다. WAVE는 단일 credit/ACK로 다음 조각을 허용하고, 없으면100ms 간격 최대3회 재전송한다. 지속 정체 시 snapshot을 생략하고 scope_skipped를 기록한다. 이미 생성된 snapshot 유실과 표시를 위한 생략은 구분한다.
+파형은최대256점×20Hz, FFT는최대10Hz, 세 노드 METRICS는각1Hz다. 원본 reference는 #3에 매 frame 전달한다. 연속 송신 frame은 PC에 최대1Hz만 복사하고, 입력 송신 build의 속도·방향 frame(payload flag bit13 또는 bit8..10)은 매번 바로 복사해 광 수신값보다 늦게 표시되지 않게 한다. gateway 큐가 가득 차면 이 reference와 RX_CANDIDATE는 보관했다가 새 WAVE 조각보다 먼저 재전송한다. 복원 payload는 매 frame PC로 전달한다. WAVE는 단일 credit/ACK로 다음 조각을 허용하고, 없으면100ms 간격 최대3회 재전송한다. 지속 정체 시 snapshot을 생략하고 scope_skipped를 기록한다. 이미 생성된 snapshot 유실과 표시를 위한 생략은 구분한다.
 
 무한 정체/케이블 제거에 대해 유한 버퍼가 무손실을 보장하지 않는다. 센서 원본/reference 및 제어 실패는 오류로 보이며, host의 잘못된/불완전 수치는 비교 결과로 채택하지 않는다. 원시 ADC128KB/s 전체를 Uno로 스트리밍하는 구현이 아니다.
 

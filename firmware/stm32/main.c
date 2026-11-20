@@ -383,6 +383,29 @@ static bool snr_valid;
 static uint32_t amc_at, amc_id = 0x80000000u;
 static unsigned good_windows;
 static unsigned fft_offset = 129;
+/* Frames the PC needs promptly (wired reference of an input-driven frame and
+ * optical candidates). If the gateway queue is full they wait here and are
+ * retried before any new waveform chunk is accepted. */
+static p2_frame_t pending_reference, pending_candidate;
+static bool reference_waiting, candidate_waiting;
+static bool priority_waiting(void) { return reference_waiting || candidate_waiting; }
+static void priority_poll(void) {
+    if (reference_waiting && gateway_send(&pending_reference)) {
+        reference_waiting = false;
+        reference_forwarded = board_ms;
+    }
+    if (candidate_waiting && gateway_send(&pending_candidate))
+        candidate_waiting = false;
+}
+/* Speed (bit 13) or direction message (bits 8..10) payloads from the
+ * TX_ON_INPUT builds: the PC compares them with the optical copy, so forward
+ * each one instead of the 1 Hz sample used for continuous transmission. */
+static bool reference_is_event(const p2_frame_t *f) {
+    if (test_pattern)
+        return false;
+    uint16_t flags = p2_u16(f->data + 6 + 8);
+    return (flags & ((1u << 13) | (7u << 8))) != 0;
+}
 static void analyze_candidate(p2_frame_t *f) {
     if (f->length != 36 || f->data[18] != 16)
         return;
@@ -460,6 +483,7 @@ static void references_reset(void) {
     prj2_ber_reset(&ber);
     confirmed = missing = unaligned = 0;
     have_candidate = capture_valid = snr_valid = false;
+    reference_waiting = candidate_waiting = false;
     fft_offset = 129;
     reference_valid = true;
 }
@@ -704,9 +728,13 @@ static void process_frame(unsigned link, p2_frame_t *f) {
         }
         if (!paused && !command_pending)
             credit(link, P2_TX_REFERENCE, seq); /* Compatibility with older TX firmware. */
-        if (board_ms - reference_forwarded >= 1000) {
-            gateway_send(f);
-            reference_forwarded = board_ms;
+        if (reference_is_event(f) || board_ms - reference_forwarded >= 1000) {
+            if (gateway_send(f))
+                reference_forwarded = board_ms;
+            else if (reference_is_event(f)) {
+                pending_reference = *f; /* newest event wins */
+                reference_waiting = true;
+            }
         }
     } else if (f->type == P2_TX_DONE && f->length == 4) {
         uint32_t seq = p2_u32(f->data);
@@ -720,9 +748,13 @@ static void process_frame(unsigned link, p2_frame_t *f) {
         }
     } else if (f->type == P2_RX_CANDIDATE) {
         analyze_candidate(f);
-        gateway_send(f);
+        if (!gateway_send(f)) {
+            pending_candidate = *f;
+            candidate_waiting = true;
+        }
     } else if (f->type == P2_WAVE) {
-        if (gateway_send(f)) {
+        /* Without a credit #2 retries this chunk 100 ms later. */
+        if (!priority_waiting() && gateway_send(f)) {
             analyze_wave(f);
             credit(link, P2_WAVE, f->seq);
         }
@@ -943,6 +975,7 @@ int main(void) {
 #elif NODE == 2
         wave_poll();
 #else
+        priority_poll();
         references_poll();
         fft_poll();
         automatic_rate();
