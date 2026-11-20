@@ -17,7 +17,7 @@
  * payload는 헤더(20 B)와 끝의 CRC16(2 B)을 뺀 프레임 payload를 가리키는 DataView다.
  * 광 링크는 단방향(#1 → #2)이다. 화면은 linkLog.streams['1tx'|'2rx'] (최신이 앞),
  * linkLog.status[2], linkLog.events, linkLog.rearState(뒷차 브레이크 상태)를 그리면 된다.
- * 브레이크는 자동이다(앞차 브레이크 페달 % x 90°, 페달을 풀면 2초 유지 후 해제). 명령 인코더는 없다.
+ * 브레이크는 자동이다(앞차 브레이크 페달 % x 90°, 앞차가 다시 속도를 낼 때까지 유지, 링크 끊겨도 유지). 명령 인코더는 없다.
  */
 
 export const RX_STATUS = 0x13;

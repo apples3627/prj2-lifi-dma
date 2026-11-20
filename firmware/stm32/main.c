@@ -404,10 +404,11 @@ static void rx_report_poll(void) {
 /* ---- Rear-car brake: SBD-KH56KM2-901 with built-in driver ----
  * The stepper shows the rear car's brake strength, which follows the front
  * car's brake pedal received over light: angle = front brake % x 90 deg
- * (front STOP = 100 %). A higher value moves the motor at once; when the
- * pedal is eased the peak is held for BRAKE_HOLD_MS (2 s) and the motor
- * then follows it back toward 0 deg. Lost link (3.5 s) -> released. The rear
- * car's speed is the front speed it receives. Frames from older #1 firmware
+ * (front STOP = 100 %). A higher value moves the motor at once. Like a real
+ * following car, the rear keeps its brake applied until the front car drives
+ * off again: the angle only comes back (to the current pedal) once the
+ * received front speed rises. A lost link keeps the brake where it is. The
+ * rear car's speed is the front speed it receives. Frames from older #1 firmware
  * without the brake field fall back to the speed drop rate
  * (BRAKE_FULL_DECEL %/s = 90 deg).
  * Module inputs (opto, COM): STP = D7/PA8, DIR = D6/PB10, EN = D5/PB4, all
@@ -438,10 +439,7 @@ static void rx_report_poll(void) {
 #ifndef BRAKE_FULL_DECEL
 #define BRAKE_FULL_DECEL 100 /* %/s of front-speed drop that gives 90 deg */
 #endif
-#ifndef BRAKE_HOLD_MS
-#define BRAKE_HOLD_MS 2000 /* keep the brake this long after the last drop */
-#endif
-enum { BRAKE_STEPS = BRAKE_PULSES_90, BRAKE_TRAVEL_MS = 400u, BRAKE_RELEASE_MS = BRAKE_HOLD_MS };
+enum { BRAKE_STEPS = BRAKE_PULSES_90, BRAKE_TRAVEL_MS = 400u };
 /* 3 = front brake pedal (or, from old #1 firmware, its speed drop). */
 enum { BRAKE_SRC_NONE = 0, BRAKE_SRC_DECEL = 3, BRAKE_SRC_STOP = 4, BRAKE_SRC_SELFTEST = 5 };
 static int32_t brake_cmd; /* latest requested steps from the front brake */
@@ -450,7 +448,7 @@ enum { SELFTEST_WAIT = 0, SELFTEST_UP, SELFTEST_DOWN, SELFTEST_DONE };
 static uint8_t brake_selftest = BRAKE_SELFTEST ? SELFTEST_WAIT : SELFTEST_DONE;
 enum { BRAKE_STP_PIN = 8, BRAKE_DIR_PIN = 10, BRAKE_EN_PIN = 4 }; /* PA8, PB10, PB4 */
 static int32_t brake_pos, brake_target;
-static uint32_t brake_step_at, brake_decel_at, brake_report_at;
+static uint32_t brake_step_at, brake_report_at;
 static bool brake_dir_up;
 static uint8_t brake_source;
 /* Last valid forward speed frame: speed in 0.1 % (0xFFFF = none). */
@@ -479,12 +477,8 @@ static void brake_request(int32_t steps, uint8_t source) {
     brake_cmd = steps;
     if (brake_selftest != SELFTEST_DONE)
         return;
-    if (steps >= brake_target) {
-        if (steps != brake_target || (steps && brake_source != source))
-            brake_set_target(steps, source);
-        if (steps)
-            brake_decel_at = board_ms; /* restart the hold */
-    }
+    if (steps >= brake_target && (steps != brake_target || (steps && brake_source != source)))
+        brake_set_target(steps, source); /* tighten at once; easing waits for drive-off */
 }
 /* A new speed frame arrived. brake_x10 = front pedal 0..1000, or 0xFFFF
  * when the frame has no brake field (older #1): use the speed drop rate. */
@@ -503,6 +497,10 @@ static void brake_on_speed(uint16_t speed_x10, uint16_t brake_x10_in) {
         brake_request(steps < 1 ? 1 : steps, BRAKE_SRC_DECEL);
     } else if (brake_x10_in == 0xffffu)
         brake_cmd = 0;
+    /* The front car drives off again: let the brake come back. */
+    if (had && speed_x10 > forward_speed_x10 && !forward_stop && brake_selftest == SELFTEST_DONE &&
+        brake_target > brake_cmd)
+        brake_set_target(brake_cmd, BRAKE_SRC_DECEL);
     forward_speed_x10 = speed_x10;
     forward_speed_at = now;
 }
@@ -558,11 +556,7 @@ static void brake_poll(void) {
     } else if (link && forward_stop) {
         if (brake_target != (int32_t)BRAKE_STEPS || brake_source != BRAKE_SRC_STOP)
             brake_set_target(BRAKE_STEPS, BRAKE_SRC_STOP);
-    } else if (!link) {
-        if (brake_target)
-            brake_set_target(0, BRAKE_SRC_NONE); /* lost link: release */
-    } else if (brake_target > brake_cmd && board_ms - brake_decel_at >= BRAKE_RELEASE_MS)
-        brake_set_target(brake_cmd, BRAKE_SRC_DECEL); /* hold over: follow the pedal down */
+    }
     uint32_t now = DWT->CYCCNT;
     uint32_t travel_ms = BRAKE_SELFTEST >= 2 ? 2000u : BRAKE_TRAVEL_MS;
     uint32_t interval = travel_ms * 72000u / BRAKE_STEPS;

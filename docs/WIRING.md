@@ -144,7 +144,7 @@ Nucleo PB6은 GPIO CS이며 SPI hardware NSS PA4와 다르다. Uno D10은 반드
 
 ### 6.4 뒷차 브레이크 스텝모터 (#2)
 
-뒷차(#2)에는 스텝모터가 **앞차 브레이크 페달 각도**를 자동으로 표현한다(사람이 조작하지 않는다). 각도 = 광으로 받은 앞차 브레이크 % × 90°(앞차 정지 = 90°, 0~90°). 값이 커지면 즉시 움직이고, 페달을 풀면 최대값을 2초(`BRAKE_HOLD_MS`) 유지한 뒤 페달을 따라 내려간다. 구동 모듈은 **드라이버 내장형 SBD-KH56KM2-901**(모터 KH56KM2-901: 2상 하이브리드, 1.8°/step, 상당 3 A 유니폴라, Nidec 데이터시트)이며 입력은 **COM, DIR, STP, EN**이다. 펌웨어는 위상 패턴이 아니라 STP 펄스(와 DIR 레벨)만 출력한다.
+뒷차(#2)에는 스텝모터가 **앞차 브레이크 페달 각도**를 자동으로 표현한다(사람이 조작하지 않는다). 각도 = 광으로 받은 앞차 브레이크 % × 90°(앞차 정지 = 90°, 0~90°). 값이 커지면 즉시 움직이고, 실제 뒤따르는 차처럼 앞차가 다시 속도를 낼 때까지 유지한다(페달을 줄여도 안 내려가고, 수신한 앞차 속도가 오르기 시작하면 현재 페달 값으로 돌아감). 구동 모듈은 **드라이버 내장형 SBD-KH56KM2-901**(모터 KH56KM2-901: 2상 하이브리드, 1.8°/step, 상당 3 A 유니폴라, Nidec 데이터시트)이며 입력은 **COM, DIR, STP, EN**이다. 펌웨어는 위상 패턴이 아니라 STP 펄스(와 DIR 레벨)만 출력한다.
 
 ```
  Nucleo #2                    브레이크 모듈 (옵토 입력)            모터
@@ -169,7 +169,6 @@ BRAKE_PULSES_90=400 sh scripts/flash_stm32.sh 2
 BRAKE_DIR_INVERT=1 sh scripts/flash_stm32.sh 2   # 반대로 돌 때
 BRAKE_COM_GND=1 sh scripts/flash_stm32.sh 2      # COM을 GND에 연결할 때
 BRAKE_FULL_DECEL=50 sh scripts/flash_stm32.sh 2  # (옛 #1 펌웨어 호환용: 속도 하락률 방식의 감도, 기본 100 %/s)
-BRAKE_HOLD_MS=3000 sh scripts/flash_stm32.sh 2   # 페달을 푼 뒤 최대 각도 유지 시간(ms, 기본 2000)
 BRAKE_SELFTEST=0 sh scripts/flash_stm32.sh 2     # 자가 점검 끄기(기본 1)
 BRAKE_SELFTEST=2 sh scripts/flash_stm32.sh 2     # 모터 시험(0°↔90° 계속 왕복)
 BRAKE_PULSE_US=200 sh scripts/flash_stm32.sh 2   # STP 펄스 폭(기본 50 µs)
@@ -177,7 +176,7 @@ BRAKE_PULSE_US=200 sh scripts/flash_stm32.sh 2   # STP 펄스 폭(기본 50 µs)
 
   **현재 권장 업로드**(COM 5 V, DIP M0 OFF M1 OFF M2 ON M4 ON = 1/8 마이크로스텝): `BRAKE_PULSES_90=400 sh scripts/flash_stm32.sh 2`
 
-  **제동 유지**: 앞차 페달이 더 커지면 즉시 따라가고, 페달을 풀면 최대값을 `BRAKE_HOLD_MS`(기본 2000 ms = 2초) 유지한 뒤 페달을 따라 내려간다. 앞차 STOP이면 해제될 때까지 90°, 광 링크가 3.5초 끊기면 0°로 푼다.
+  **제동 유지**: 앞차 페달이 더 커지면 즉시 따라가고, 페달을 줄여도 각도는 내려가지 않고, 수신한 앞차 속도가 오르기 시작할 때만 현재 페달 값(보통 0°)으로 돌아간다. 예: 페달 60 % 1초부터 → 54°, 4초에 30 %로 줄여도 54°, 4.5초에 놓으면 약 4.9초에 0°. 앞차 STOP이면 STOP이 풀리고 앞차가 속도를 낼 때까지 90°. 광 링크가 끊겨도 충돌 방지를 위해 브레이크를 그대로 유지한다. 타이머 유지 옵션 `BRAKE_HOLD_MS`는 제거됐다. 옛 #1 펌웨어(bit15 없음)도 같은 규칙이며 각도는 속도 하락률(`BRAKE_FULL_DECEL`)로 정한다.
 
   **전원 자가 점검**: 전원을 켜고 0.5초 뒤 모터가 0° → 90° → 0°로 한 번 돈다(광 링크 없이 배선·DIP 설정 확인용, REAR_STATE source 5). 끄려면 `BRAKE_SELFTEST=0`. `BRAKE_SELFTEST=2`는 광 링크를 무시하고 0°↔90°를 2초씩 계속 왕복하는 모터 시험 모드다. STP 펄스 폭은 `BRAKE_PULSE_US`(기본 50 µs). 그 뒤로는 앞차 신호를 정상으로 받는 중에 앞차 브레이크가 걸릴 때만 돈다.
 
