@@ -52,7 +52,7 @@ Nucleo PB6은 GPIO CS이며 SPI hardware NSS PA4와 다르다. Uno D10은 반드
 | 보드 | 센서 신호 | MCU / 헤더 |
 |---|---|---|
 | #1 | Slide pot ELB030638 wiper(OTA/출력) | PA0 / CN7-28 / A0 |
-| #1 | Slide pot VCC → 3.3V(3V3 핀), GND → GND | 3V3 / GND |
+| #1 | Slide pot VCC → 5V(Nucleo 5V 핀), GND → GND | 5V / GND |
 | #1 | Analog temp AO | PC0 / CN7-38 / A5 기본 경로 |
 | #1 | Encoder A/CLK | PB0 / CN7-34 |
 | #1 | Encoder B/DT | PB1 / CN10-24 |
@@ -64,7 +64,16 @@ Nucleo PB6은 GPIO CS이며 SPI hardware NSS PA4와 다르다. Uno D10은 반드
 | #3 | Photoresistor AO 또는3.3V 분압 중점 | PA0 / CN7-28 / A0 |
 | #3 | 모드 전환 | 보드 B1 USER 버튼 / PC13 |
 
-슬라이드 가변저항(ELB030638)은 5V로 구동하지 않는다(ADC 입력은 0~3.3V). 출력이 두 개인 모듈이면 하나만 사용한다. PA1(A1)과 PC1(A4)은 비워 둔다.
+슬라이드 가변저항(ELB030638)은 5V(Nucleo 5V 핀)로 구동하며 출력은 0~5V다. 출력을 PA0에 직접 연결하면 안 된다(ADC 입력은 0~3.3V). 분압기를 거친다. "Little Highway" 웹 시뮬레이터의 배선과 같다.
+
+```
+ Slide pot VCC ─── 5V (Nucleo 5V 핀)
+ Slide pot GND ─── GND (STM32와 공통)
+ Slide pot 출력 ── 10kΩ ──┬── PA0 / A0 (CN7-28)
+                          └── 15kΩ ── GND
+```
+
+출력이 5V일 때 PA0은 약 3.0V(ADC ≈3720)가 된다. 출력이 두 개인 모듈이면 하나만 사용한다. PA1(A1)과 PC1(A4)은 비워 둔다. 펌웨어는 ADC 60~3700을 속도 0~100%로 매핑한다(양 끝 불감대).
 
 온도 센서는 회로/저항값이 확인될 때까지 ADC raw값으로 표시한다. 광 링크는 **레이저 → BPW34 포토다이오드 + MCP6022 TIA**를 기본 구성으로 한다. 이전 Flame(KY-026) 모듈은 LM393 보드의 느린 응답과 주변광 포화 때문에 더 이상 사용하지 않는다.
 
@@ -83,6 +92,7 @@ Nucleo PB6은 GPIO CS이며 SPI hardware NSS PA4와 다르다. Uno D10은 반드
 - 2N7000 TO-92 핀: 평평한 면을 보고 다리를 아래로 두면 왼쪽부터 **S, G, D**. 부품 데이터시트로 다시 확인한다.
 - 레이저 모듈은 전류 제한 저항이 내장된 5V 모듈(예: 650nm 5mW)을 쓴다. 맨 레이저 다이오드는 정격 전류에 맞는 직렬 저항을 반드시 둔다. KY-008은 `S`를 5V에, `−`를 Drain에 연결한다.
 - 2N7000의 Vgs(th)는 최대 3V라 3.3V gate 구동은 여유가 작다. ON 상태에서 Drain–Source 전압이 0.3V 이하인지 측정한다. 더 크면 레이저 전류가 부족하므로 logic-level MOSFET로 바꾼다.
+- 변조: 레이저는 ON/OFF 두 레벨만 쓰는 OOK다. TIM3 PWM은 타이머로만 쓰며 chip마다 duty는 100% 또는 0%다. Manchester 부호로 bit 1 = ON→OFF, bit 0 = OFF→ON(bit당 2 chip)이다. Low/Mid/High = 2/4/8 kchip/s = 1/2/4 kbit/s. 프레임 1개 = 35 byte = 560 chip + 어두운 8 chip(약 284/142/71 ms).
 - 2~8 kchip/s에서 2N7000의 스위칭 시간(수십 ns)은 영향이 없다. 레이저 모듈 전원은 Nucleo 5V 핀에서 가져오고 GND를 공통으로 한다.
 
 ### 6.2 #2 BPW34 수광부 (MCP6022 TIA)

@@ -84,12 +84,16 @@ static bool axes_ready;
 static uint16_t center_x, center_y;
 #endif
 #if defined(PRJ2_TX_SPEED)
-/* Slide potentiometer (ELB030638) wiper on PA0 sets the car speed 0..100 %.
- * A frame is sent only when the speed changes, once more after the slider
- * settles, and when B1 latches STOP. Payload: [0..1] filtered slider ADC,
- * [2..3] speed %, flags SPEED_FRAME/SPEED_STOP, message code 5 while stopped. */
+/* Slide potentiometer (ELB030638, 0..5 V) sets the car speed 0..100 %. Its
+ * output reaches PA0 through 10k/15k (5 V -> ~3.0 V, ADC ~3720), the wiring
+ * the Little Highway web simulator assumes. A frame is sent when the speed
+ * changes, repeated 300 ms later, then every 1 s as a keep-alive so receivers
+ * that time out (the simulator drops data after 3.5 s) keep the speed.
+ * Payload: [0..1] filtered slider ADC (0 while STOP), [2..3] speed %,
+ * flags SPEED_FRAME/SPEED_STOP, message code 5 while stopped. */
 enum { SPEED_FRAME = 1u << 13, SPEED_STOP = 1u << 14, DRIVE_STOP = 5 };
-enum { SLIDER_LOW = 60u, SLIDER_SPAN = 3975u, SLIDER_HYSTERESIS = 12u, SPEED_REPEAT_MS = 300u };
+enum { SLIDER_LOW = 60u, SLIDER_SPAN = 3640u, SLIDER_HYSTERESIS = 12u };
+enum { SPEED_REPEAT_MS = 300u, SPEED_KEEPALIVE_MS = 1000u };
 static uint32_t slider_q4;        /* IIR-filtered slider ADC, Q4 */
 static bool slider_ready, speed_stopped, speed_repeat;
 static uint8_t speed = 0xff, sent_speed = 0xff, stop_speed;
@@ -212,15 +216,14 @@ static void tx_poll(void) {
         speed_stopped = false; /* moving the slider by 3 % or more resumes */
     pending_buttons = 0;
     bool changed = speed != sent_speed || speed_stopped != sent_stopped;
-    bool repeat = !changed && speed_repeat && board_ms - speed_sent_at >= SPEED_REPEAT_MS;
-    if (!changed && !repeat)
+    uint32_t wait = speed_repeat ? SPEED_REPEAT_MS : SPEED_KEEPALIVE_MS;
+    if (!changed && board_ms - speed_sent_at < wait)
         return;
-    speed_repeat = changed; /* one confirmation frame after the slider settles */
-    if (changed)
-        speed_sent_at = board_ms;
+    speed_repeat = changed; /* quick confirmation after a change, then keep-alive */
+    speed_sent_at = board_ms;
     sent_speed = speed;
     sent_stopped = speed_stopped;
-    field0 = slider_raw();
+    field0 = speed_stopped ? 0u : slider_raw();
     field1 = speed_stopped ? 0u : speed;
     buttons = SPEED_FRAME | (speed_stopped ? SPEED_STOP | ((uint16_t)DRIVE_STOP << 8) : 0u);
 #elif defined(PRJ2_TX_DRAW)
