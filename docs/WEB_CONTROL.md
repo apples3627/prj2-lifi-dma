@@ -163,7 +163,7 @@ km/h = % × 0.8 (1000 = 80 km/h, 최대 1100 = 88 km/h). 뒷차(#2)는 뒤따르
 | 4 | node u8 (항상 2) |
 | 5 | code u8 (현재 상태, 아래 표) |
 | 6 | last_event u8 (가장 최근 오류 이벤트 코드, 0 = 없음) |
-| 7 | flags u8: bit0 빛 변화 있음(1초 안에 ADC p-p ≥ 40), bit1 포화(1초 안에 ADC ≥ 4090), bit2 마지막 정상 프레임 극성 반전, bit3 링크 OK(3.5초 안에 정상 프레임) |
+| 7 | flags u8: bit0 빛 변화 있음(1초 안에 ADC p-p ≥ 150, RX_MIN_CONTRAST), bit1 포화(1초 안에 ADC ≥ 4090), bit2 마지막 정상 프레임 극성 반전, bit3 링크 OK(3.5초 안에 정상 프레임) |
 | 8 | frames_ok u32 |
 | 12 | crc_errors u32 |
 | 16 | header_errors u32 (run/epoch/속도 불일치) |

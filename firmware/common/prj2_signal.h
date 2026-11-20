@@ -30,7 +30,13 @@ typedef struct {
 #define P2_DEMOD_MEAN_BITS 16u
 #endif
 #define P2_DEMOD_HISTORY 1024u /* 16 bits at 64 samples/bit, power of two */
-#define P2_DEMOD_MIN_CONTRAST 40u
+/* Minimum ADC swing (max-min of a 256-sample block) treated as a laser
+ * signal. A laser aimed at the BPW34 swings ~1000-1500 counts; scattered
+ * light or electrical coupling stays below ~100, so 150 keeps a blocked beam
+ * from leaking frames. Override with RX_MIN_CONTRAST=... on the build. */
+#ifndef P2_DEMOD_MIN_CONTRAST
+#define P2_DEMOD_MIN_CONTRAST 150u
+#endif
 typedef struct {
     p2_bit_decoder_t states[64];
     uint32_t index, last_frame;

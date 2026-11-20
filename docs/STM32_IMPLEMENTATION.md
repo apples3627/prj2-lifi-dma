@@ -64,7 +64,7 @@ BPW34 TIA 출력에 맞춘 slicer(`p2_demod_samples`):
 
 - **16 bit 평균 임계값**: NRZ는 bit마다 DC가 균형을 이루지 않으므로, whitening된 line data 16 bit 평균을 판정 지점 중심으로 잡아 임계값으로 쓴다. 주변광 DC, TIA offset이 바뀌어도 임계값이 따라간다.
 - **중앙 정렬 boxcar**: 판정 값은 bit의 1/4 길이(spc/4 = 16/8/4표본) 이동평균이며, 창의 중앙을 판정 지점에 맞춰 임계값과 비교한다. 잡음이 √L배 줄고, 조명 깜박임 같은 선형 drift는 평균과 판정 값에 똑같이 들어가 상쇄된다.
-- **contrast gate**: 현재와 직전 두 256표본 block의 ADC 변화폭이 40 count 미만이면 광 신호가 없다고 보고 slicer를 0으로 고정한다.
+- **contrast gate**: 현재와 직전 두 256표본 block의 ADC 변화폭이 `RX_MIN_CONTRAST`(기본 150 count) 미만이면 광 신호가 없다고 보고 slicer를 0으로 고정한다. 정면으로 맞춘 레이저는 약 1000~1500 count로 흔들리고, 산란광·전기적 결합은 100 count 미만이라 빛을 가리면 프레임이 새어 들어오지 않는다. 신호가 약해 수신이 안 되면 조준을 먼저 맞추고, 시험용으로만 `RX_MIN_CONTRAST=80 sh scripts/flash_stm32.sh 2`처럼 낮춘다.
 - **중앙 위상 선택**: 같은 frame을 복조한 위상들 중 CRC를 통과한 연속 구간의 중앙 위상에서 frame을 보고한다. `start_sample_index` 오차는 Low/Mid/High에서 약 ±4/±2/±1표본이다. RX_CANDIDATE의 `chip_period_q16`은 bit당 표본 수(Q16.16)다.
 
 **Manchester와의 비교 (대가)**: 이전 Manchester 코딩은 짧은 평균 창으로 충분해 조명 깜박임에 강했다. NRZ는 긴 평균 창이 필요하므로 Low/Mid에서 조명 깜박임을 덜 견딘다. 시뮬레이션 채널(TIA 35kHz pole, 가우스 잡음, 100Hz 조명 깜박임, 60 frame 중 CRC OK frame 수)이며 실물 광학 측정이 아니다.
