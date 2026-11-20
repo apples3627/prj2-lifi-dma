@@ -365,8 +365,8 @@ static void rx_report_poll(void) {
  * speed (received over light) drops, the motor turns, and the faster the
  * drop, the further it turns. Angle = deceleration / BRAKE_FULL_DECEL x 90
  * deg (default 100 %/s -> 90 deg, i.e. full speed to 0 in one second), the
- * peak is held while the front keeps slowing and released 0.7 s after the
- * last drop or as soon as the front speeds up again. Front STOP -> 90 deg
+ * peak is held while the front keeps slowing and for BRAKE_HOLD_MS (2 s)
+ * after the last drop, then released back to 0 deg. Front STOP -> 90 deg
  * until STOP clears. Lost link (3.5 s) -> released. The rear car's speed is
  * the front speed it receives; the motor only expresses the braking.
  * Module inputs (opto, COM): STP = D7/PA8, DIR = D6/PB10, EN = D5/PB4, all
@@ -386,11 +386,25 @@ static void rx_report_poll(void) {
 #ifndef BRAKE_EN_FREE
 #define BRAKE_EN_FREE 0
 #endif
+#ifndef BRAKE_SELFTEST
+/* 1: sweep 0 -> 90 -> 0 deg once after power-up. 2: motor test, sweep
+ * slowly (2 s each way) forever and ignore the optical link. */
+#define BRAKE_SELFTEST 1
+#endif
+#ifndef BRAKE_PULSE_US
+#define BRAKE_PULSE_US 50 /* STP pulse width; opto inputs often need >= 10 us */
+#endif
 #ifndef BRAKE_FULL_DECEL
 #define BRAKE_FULL_DECEL 100 /* %/s of front-speed drop that gives 90 deg */
 #endif
-enum { BRAKE_STEPS = BRAKE_PULSES_90, BRAKE_TRAVEL_MS = 400u, BRAKE_RELEASE_MS = 700u };
-enum { BRAKE_SRC_NONE = 0, BRAKE_SRC_DECEL = 3, BRAKE_SRC_STOP = 4 };
+#ifndef BRAKE_HOLD_MS
+#define BRAKE_HOLD_MS 2000 /* keep the brake this long after the last drop */
+#endif
+enum { BRAKE_STEPS = BRAKE_PULSES_90, BRAKE_TRAVEL_MS = 400u, BRAKE_RELEASE_MS = BRAKE_HOLD_MS };
+enum { BRAKE_SRC_NONE = 0, BRAKE_SRC_DECEL = 3, BRAKE_SRC_STOP = 4, BRAKE_SRC_SELFTEST = 5 };
+/* Power-up self-test: checks the module wiring without an optical link. */
+enum { SELFTEST_WAIT = 0, SELFTEST_UP, SELFTEST_DOWN, SELFTEST_DONE };
+static uint8_t brake_selftest = BRAKE_SELFTEST ? SELFTEST_WAIT : SELFTEST_DONE;
 enum { BRAKE_STP_PIN = 8, BRAKE_DIR_PIN = 10, BRAKE_EN_PIN = 4 }; /* PA8, PB10, PB4 */
 static int32_t brake_pos, brake_target;
 static uint32_t brake_step_at, brake_decel_at, brake_report_at;
@@ -429,11 +443,10 @@ static void brake_on_speed(uint16_t speed_x10) {
         int32_t steps = (int32_t)((rate * BRAKE_STEPS + BRAKE_FULL_DECEL * 5u) / (BRAKE_FULL_DECEL * 10u));
         if (steps < 1)
             steps = 1; /* any drop shows at least one step */
-        if (steps > brake_target)
+        if (steps > brake_target && brake_selftest == SELFTEST_DONE)
             brake_set_target(steps, BRAKE_SRC_DECEL); /* hold the peak */
         brake_decel_at = now;
-    } else if (had && speed_x10 > forward_speed_x10 && !forward_stop)
-        brake_set_target(0, BRAKE_SRC_NONE); /* front accelerates: release */
+    }
     forward_speed_x10 = speed_x10;
     forward_speed_at = now;
 }
@@ -442,7 +455,7 @@ static uint16_t rear_speed_x10(void) { return forward_speed_x10; }
  * 0xFFFF none), brake angle x10 u16 (0.1 deg), brake target x10 u16, rear
  * speed x10 u16 (front x (1 - angle/90), 0xFFFF none), flags u8 (bit0 link
  * ok, bit1 motor moving, bit2 front STOP, bit3 releasing), brake source u8
- * (0 none, 3 front deceleration, 4 front STOP), last forward optical seq
+ * (0 none, 3 front deceleration, 4 front STOP, 5 power-up self-test), last forward optical seq
  * low16 u16. Sent every 100 ms while the brake moves or after a change,
  * otherwise every second. Rear speed = front speed (the motor only shows
  * the braking). */
@@ -470,13 +483,30 @@ static void rear_state_report(void) {
 }
 static void brake_poll(void) {
     bool link = forward_seen && board_ms - forward_ok_at < RX_LINK_MS;
-    if (link && forward_stop) {
+    if (brake_selftest == SELFTEST_WAIT && board_ms >= 500u) {
+        brake_selftest = SELFTEST_UP;
+        brake_set_target(BRAKE_STEPS, BRAKE_SRC_SELFTEST);
+    } else if (brake_selftest == SELFTEST_UP && brake_pos == brake_target) {
+        brake_selftest = SELFTEST_DOWN;
+        brake_set_target(0, BRAKE_SRC_SELFTEST);
+        brake_source = BRAKE_SRC_SELFTEST;
+    } else if (brake_selftest == SELFTEST_DOWN && brake_pos == 0) {
+        brake_selftest = BRAKE_SELFTEST >= 2 ? SELFTEST_UP : SELFTEST_DONE;
+        if (BRAKE_SELFTEST >= 2)
+            brake_set_target(BRAKE_STEPS, BRAKE_SRC_SELFTEST);
+        else
+            brake_source = BRAKE_SRC_NONE;
+    }
+    if (brake_selftest != SELFTEST_DONE) {
+        /* the sweep runs to completion before the automatic brake */
+    } else if (link && forward_stop) {
         if (brake_target != (int32_t)BRAKE_STEPS || brake_source != BRAKE_SRC_STOP)
             brake_set_target(BRAKE_STEPS, BRAKE_SRC_STOP);
     } else if (brake_target && (!link || board_ms - brake_decel_at >= BRAKE_RELEASE_MS))
         brake_set_target(0, BRAKE_SRC_NONE); /* deceleration over: release */
     uint32_t now = DWT->CYCCNT;
-    uint32_t interval = BRAKE_TRAVEL_MS * 72000u / BRAKE_STEPS;
+    uint32_t travel_ms = BRAKE_SELFTEST >= 2 ? 2000u : BRAKE_TRAVEL_MS;
+    uint32_t interval = travel_ms * 72000u / BRAKE_STEPS;
     if (brake_pos != brake_target && now - brake_step_at >= interval) {
         bool up = brake_target > brake_pos;
         if (up != brake_dir_up) {
@@ -485,7 +515,7 @@ static void brake_poll(void) {
             board_delay_us(20); /* DIR setup before the step edge */
         }
         brake_line(GPIOA, BRAKE_STP_PIN, true);
-        board_delay_us(20); /* opto inputs need a few us */
+        board_delay_us(BRAKE_PULSE_US);
         brake_line(GPIOA, BRAKE_STP_PIN, false);
         brake_step_at = now;
         brake_pos += up ? 1 : -1;

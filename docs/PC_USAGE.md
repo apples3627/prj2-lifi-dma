@@ -28,11 +28,11 @@ python -m pc.dashboard --port /dev/cu.usbmodemXXXX --baud 500000 --no-auto
 
 #### 뒷차 브레이크 (스텝모터)
 
-광 링크는 #1 → #2 단방향이다(역방향 ACK 링크는 제거됨). #2에는 스텝모터 브레이크(SBD-KH56KM2-901, 드라이버 내장 모듈, STP/DIR/EN = D7/D6/D5, [WIRING.md](WIRING.md) 6.4)가 있다. 뒷차 브레이크는 조작하지 않고 자동이다. 앞차 속도가 광으로 떨어지면 모터가 돌고(감속이 빠를수록 더 돌아 최대 90°), 마지막 감속 0.7초 뒤 또는 앞차가 다시 빨라지면 풀린다. 앞차 정지면 90°를 유지한다. 뒷차 속도 = 앞차 속도다. 센서 탭의 "#2 뒷차 브레이크 (스텝모터, 자동)" 카드에 앞차 속도, 브레이크 각도/목표, 뒷차 속도(%와 km/h), 움직임·해제 중 상태, 출처(앞차 감속/앞차 정지)가 표시된다(REAR_STATE 0x14). 브레이크는 전원을 켤 때 기계적으로 풀린 위치여야 한다(홈 센서 없음). **주의:** #2의 D12(PA6)는 64 kHz 진단 펄스 출력이므로 아무 부하도 연결하지 않는다. 빌드 옵션은 [WIRING.md](WIRING.md) 6.4의 `BRAKE_*` 환경 변수다(예: `BRAKE_PULSES_90=400 sh scripts/flash_stm32.sh 2`). 업로드는 #1 `sh scripts/flash_stm32.sh 1`, #2 `sh scripts/flash_stm32.sh 2`, #3 `sh scripts/flash_stm32.sh 3`이다.
+광 링크는 #1 → #2 단방향이다(역방향 ACK 링크는 제거됨). #2에는 스텝모터 브레이크(SBD-KH56KM2-901, 드라이버 내장 모듈, STP/DIR/EN = D7/D6/D5, [WIRING.md](WIRING.md) 6.4)가 있다. 뒷차 브레이크는 조작하지 않고 자동이다. 앞차 속도가 광으로 떨어지면 모터가 돌고(감속이 빠를수록 더 돌아 최대 90°), 최대 각도를 앞차가 계속 느려지는 동안과 마지막 감속 뒤 2초(`BRAKE_HOLD_MS`) 동안 유지한 뒤 0°로 풀린다(앞차가 다시 빨라져도 일찍 풀리지 않는다). 앞차 정지면 90°를 유지한다. 뒷차 속도 = 앞차 속도다. 센서 탭의 "#2 뒷차 브레이크 (스텝모터, 자동)" 카드에 앞차 속도, 브레이크 각도/목표, 뒷차 속도(%와 km/h), 움직임·해제 중 상태, 출처(앞차 감속/앞차 정지)가 표시된다(REAR_STATE 0x14). 브레이크는 전원을 켤 때 기계적으로 풀린 위치여야 한다(홈 센서 없음). **주의:** #2의 D12(PA6)는 64 kHz 진단 펄스 출력이므로 아무 부하도 연결하지 않는다. 빌드 옵션은 [WIRING.md](WIRING.md) 6.4의 `BRAKE_*` 환경 변수다(예: `BRAKE_PULSES_90=400 sh scripts/flash_stm32.sh 2`). 업로드는 #1 `sh scripts/flash_stm32.sh 1`, #2 `sh scripts/flash_stm32.sh 2`, #3 `sh scripts/flash_stm32.sh 3`이다.
 
 #### 웹 시뮬레이터(Little Highway)
 
-데스크톱 Chrome/Edge에서 https://lifi-little-highway-ire.ireman0811.chatgpt.site/ 를 연다. 입력 모드를 "PRJ2 · 우노 USB"로 선택하고 "우노 USB 연결"을 눌러 Uno 포트를 고른다(500,000 baud). 앞차 속도는 #1의 유선 TX_REFERENCE에서, 뒷차 속도는 #2의 REAR_STATE(브레이크 반영)에서 가져오며 0~5V를 0~120 km/h로 표시한다. Uno 포트는 한 프로그램만 열 수 있으므로 PC 대시보드를 먼저 닫는다. 웹 페이지에서 DMA ON/OFF 같은 명령을 보내는 규칙은 [WEB_CONTROL.md](WEB_CONTROL.md)를 따른다.
+데스크톱 Chrome/Edge에서 https://lifi-little-highway-ire.ireman0811.chatgpt.site/ 를 연다. 입력 모드를 "PRJ2 · 우노 USB"로 선택하고 "우노 USB 연결"을 눌러 Uno 포트를 고른다(500,000 baud). 앞차 속도는 #1의 유선 TX_REFERENCE에서, 뒷차 속도는 #2의 REAR_STATE(브레이크 반영)에서 가져오며 0~5V를 0~80 km/h로 표시한다. Uno 포트는 한 프로그램만 열 수 있으므로 PC 대시보드를 먼저 닫는다. 웹 페이지에서 DMA ON/OFF 같은 명령을 보내는 규칙은 [WEB_CONTROL.md](WEB_CONTROL.md)를 따른다.
 
 #### 변조 방식
 

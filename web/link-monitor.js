@@ -85,7 +85,7 @@ export function parseLinkFrame(type, source, payload) {
       moving: !!(flags & 2),
       frontStop: !!(flags & 4),
       releasing: !!(flags & 8), // 모터가 0°로 돌아가는 중
-      source: ({ 3: 'decel', 4: 'stop' })[payload.getUint8(13)] ?? null, // 0 없음(null), 3 앞차 감속, 4 앞차 정지
+      source: ({ 3: 'decel', 4: 'stop', 5: 'selftest' })[payload.getUint8(13)] ?? null, // 0 없음(null), 3 앞차 감속, 4 앞차 정지, 5 전원 자가 점검
       forwardSeq: payload.getUint16(14, true),
     };
   }

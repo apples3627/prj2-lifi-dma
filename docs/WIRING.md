@@ -158,7 +158,7 @@ Nucleo PB6은 GPIO CS이며 SPI hardware NSS PA4와 다르다. Uno D10은 반드
 - 기본 배선은 **COM → +5 V**다. STM32 핀은 open-drain이며 입력을 LOW로 당기면 활성(옵토 LED 켜짐)이다. 세 핀 모두 5 V 허용 핀이다.
 - 모터 전원은 외부 전원에서 모듈로만 공급한다. COM을 Nucleo 5V에서 가져올 때 모듈 논리 쪽 GND는 필요 없지만, 외부 전원을 Nucleo 5V에 묶으면 안 된다.
 - 모듈 매뉴얼에서 COM을 **GND**에 연결하라고 하면(common cathode) `BRAKE_COM_GND=1 sh scripts/flash_stm32.sh 2`로 빌드/업로드한다. 핀이 push-pull, active high(3.3 V)가 되므로 모듈 입력이 3.3 V를 받는지 확인한다.
-- 타이밍: STP 펄스 20 µs, 방향이 바뀔 때 첫 펄스 20 µs 전에 DIR을 설정한다. 기본은 EN을 활성화하지 않는다(드라이버 상시 활성, holding torque).
+- 타이밍: STP 펄스 `BRAKE_PULSE_US`(기본 50 µs), 방향이 바뀔 때 첫 펄스 20 µs 전에 DIR을 설정한다. 기본은 EN을 활성화하지 않는다(드라이버 상시 활성, holding torque).
 - 위치 센서(홈 센서)가 없다. **전원을 켤 때 브레이크가 기계적으로 풀린 위치(0°)여야 한다.**
 - 브레이크 행정은 90°이며 `BRAKE_PULSES_90`(기본 50) 펄스다. 50 = full step(1.8°/펄스). 모듈의 마이크로스텝 스위치를 1/2, 1/4, 1/8로 두었다면 100, 200, 400을 쓴다. 해상도는 90° / `BRAKE_PULSES_90`이다.
 - 빌드 옵션(환경 변수, 바꾸면 강제로 다시 빌드):
@@ -169,7 +169,28 @@ BRAKE_PULSES_90=400 sh scripts/flash_stm32.sh 2
 BRAKE_DIR_INVERT=1 sh scripts/flash_stm32.sh 2   # 반대로 돌 때
 BRAKE_COM_GND=1 sh scripts/flash_stm32.sh 2      # COM을 GND에 연결할 때
 BRAKE_FULL_DECEL=50 sh scripts/flash_stm32.sh 2  # 더 민감하게(기본 100 %/s)
+BRAKE_HOLD_MS=3000 sh scripts/flash_stm32.sh 2   # 감속 뒤 최대 각도 유지 시간(ms, 기본 2000)
+BRAKE_SELFTEST=0 sh scripts/flash_stm32.sh 2     # 자가 점검 끄기(기본 1)
+BRAKE_SELFTEST=2 sh scripts/flash_stm32.sh 2     # 모터 시험(0°↔90° 계속 왕복)
+BRAKE_PULSE_US=200 sh scripts/flash_stm32.sh 2   # STP 펄스 폭(기본 50 µs)
 ```
+
+  **현재 권장 업로드**(COM 5 V, DIP M0 OFF M1 OFF M2 ON M4 ON = 1/8 마이크로스텝): `BRAKE_PULSES_90=400 sh scripts/flash_stm32.sh 2`
+
+  **제동 유지**: 앞차 감속으로 브레이크가 걸리면 앞차가 계속 느려지는 동안 최대 각도를 유지하고, 마지막 감속 뒤 `BRAKE_HOLD_MS`(기본 2000 ms) 동안 더 유지한 뒤 0°로 푼다. 앞차가 다시 빨라져도 일찍 풀지 않는다. 앞차 STOP이면 해제될 때까지 90°, 광 링크가 3.5초 끊기면 푼다.
+
+  **전원 자가 점검**: 전원을 켜고 0.5초 뒤 모터가 0° → 90° → 0°로 한 번 돈다(광 링크 없이 배선·DIP 설정 확인용, REAR_STATE source 5). 끄려면 `BRAKE_SELFTEST=0`. `BRAKE_SELFTEST=2`는 광 링크를 무시하고 0°↔90°를 2초씩 계속 왕복하는 모터 시험 모드다. STP 펄스 폭은 `BRAKE_PULSE_US`(기본 50 µs). 그 뒤로는 앞차 신호를 정상으로 받는 중에 앞차 속도가 떨어질 때만 돈다.
+
+  **오실로스코프로 볼 때**(프로브 접지는 Nucleo GND에만 연결):
+
+  | 신호 | 정상 모드 | 시험 모드(`BRAKE_SELFTEST=2` + `BRAKE_PULSE_US=200`) |
+  |---|---|---|
+  | COM | 약 5 V DC | 약 5 V DC |
+  | STP | 평소 3.5~5 V, 음의 펄스가 0.1~0.4 V까지. 폭 50 µs, 주기 1 ms, 브레이크가 움직이는 약 0.4초 동안만 | 200 µs 펄스를 5 ms마다 계속 |
+  | DIR | 90° 쪽으로 갈 때 low, 돌아올 때 high. 첫 펄스 20 µs 전에 설정 | 0.25 Hz 사각파(같은 규칙) |
+  | EN | 상시 high 3.5~5 V | 상시 high 3.5~5 V |
+
+  STP가 평소에도 평평한 약 0 V이거나 노이즈가 많으면 COM의 +5 V가 입력에 닿지 않는 것이다(COM 선을 확인하고, COM을 다른 5 V 전원에서 가져오면 GND를 공유한다).
 
   `BRAKE_FULL_DECEL`(기본 100 %/s)은 90°에 해당하는 감속량이다. 50이면 50 %/s의 감속으로도 90°가 된다. `BRAKE_EN_FREE=1`은 브레이크가 완전히 풀렸을 때 EN을 활성화한다(EN 활성 = 모터 꺼짐인 드라이버에서 축을 자유롭게 함). 기본은 EN을 활성화하지 않는다.
 

@@ -33,12 +33,12 @@ RX_STATUS(0x13, 44 byte)는 이제 #2만 1초마다, 그리고 상태 코드가 
 
 ## 뒷차 브레이크 (#2 스텝모터)
 
-#2는 스텝모터 브레이크를 갖는다(배선은 [WIRING.md](WIRING.md) 6.4). 드라이버 내장 모듈 SBD-KH56KM2-901(모터 KH56KM2-901, 1.8°/step)의 입력 STP(D7/PA8), DIR(D6/PB10), EN(D5/PB4)에 스텝 펄스를 보낸다. COM은 기본 +5 V이고 핀은 open-drain(LOW = 활성)이다. COM을 GND에 연결하는 모듈은 `BRAKE_COM_GND=1`로 빌드하면 push-pull, active high(3.3 V)가 된다. STP 펄스 폭은 20 µs이고 방향이 바뀔 때 첫 펄스 20 µs 전에 DIR을 설정한다. 기본은 EN을 활성화하지 않아 드라이버가 상시 활성(holding torque)이며, `BRAKE_EN_FREE=1`이면 완전히 풀렸을 때 EN을 활성화한다. D4/PB5는 비어 있다. 홈 센서가 없으므로 전원을 켤 때 브레이크는 기계적으로 풀린 위치여야 한다. PB4는 JTAG를 끄고 SWD만 쓰므로 GPIO로 쓸 수 있다.
+#2는 스텝모터 브레이크를 갖는다(배선은 [WIRING.md](WIRING.md) 6.4). 드라이버 내장 모듈 SBD-KH56KM2-901(모터 KH56KM2-901, 1.8°/step)의 입력 STP(D7/PA8), DIR(D6/PB10), EN(D5/PB4)에 스텝 펄스를 보낸다. COM은 기본 +5 V이고 핀은 open-drain(LOW = 활성)이다. COM을 GND에 연결하는 모듈은 `BRAKE_COM_GND=1`로 빌드하면 push-pull, active high(3.3 V)가 된다. STP 펄스 폭은 `BRAKE_PULSE_US`(기본 50 µs)이고 방향이 바뀔 때 첫 펄스 20 µs 전에 DIR을 설정한다. 기본은 EN을 활성화하지 않아 드라이버가 상시 활성(holding torque)이며, `BRAKE_EN_FREE=1`이면 완전히 풀렸을 때 EN을 활성화한다. D4/PB5는 비어 있다. 홈 센서가 없으므로 전원을 켤 때 브레이크는 기계적으로 풀린 위치여야 한다. PB4는 JTAG를 끄고 SWD만 쓰므로 GPIO로 쓸 수 있다.
 
-- 빌드 옵션(환경 변수, `sh scripts/flash_stm32.sh 2`로 전달, 바꾸면 강제로 다시 빌드): `BRAKE_PULSES_90`(기본 50, 90° 행정의 펄스 수; 50 = full step 1.8°/펄스, 마이크로스텝 1/2, 1/4, 1/8이면 100, 200, 400), `BRAKE_DIR_INVERT=1`(반대로 돌 때), `BRAKE_COM_GND=1`, `BRAKE_EN_FREE=1`. 예: `BRAKE_PULSES_90=400 sh scripts/flash_stm32.sh 2`.
+- 빌드 옵션(환경 변수, `sh scripts/flash_stm32.sh 2`로 전달, 바꾸면 강제로 다시 빌드): `BRAKE_PULSES_90`(기본 50, 90° 행정의 펄스 수; 50 = full step 1.8°/펄스, 마이크로스텝 1/2, 1/4, 1/8이면 100, 200, 400), `BRAKE_DIR_INVERT=1`(반대로 돌 때), `BRAKE_COM_GND=1`, `BRAKE_EN_FREE=1`, `BRAKE_HOLD_MS`(기본 2000), `BRAKE_SELFTEST`(1/0/2), `BRAKE_PULSE_US`(기본 50). 예: `BRAKE_PULSES_90=400 sh scripts/flash_stm32.sh 2`.
 - 행정: 0~90° = 0~`BRAKE_PULSES_90` 펄스. 해상도는 90° / `BRAKE_PULSES_90`이다(기본 1.8° = 뒷차 속도 2 %/펄스, 1/8 마이크로스텝이면 0.225° 약 0.25 %).
 - 자동 제동 표현: 브레이크는 조작하지 않는다. 광으로 받은 앞차 속도가 떨어지면 스텝모터가 돌고 감속이 빠를수록 더 돈다. 감속 = (이전 속도 − 새 속도) / 두 속도 프레임(#2 도착 시각) 사이 시간(최소 50 ms). 각도 = 감속 / `BRAKE_FULL_DECEL` × 90°, 0~90°로 제한하고 속도가 떨어졌다면 최소 1펄스. `BRAKE_FULL_DECEL` 기본 100 %/s(전속에서 1초 안에 0이면 90°). 예: `BRAKE_FULL_DECEL=50 sh scripts/flash_stm32.sh 2`는 더 민감하다(50 %/s로 90°).
-- 최대 각도는 앞차가 계속 느려지는 동안 유지하고, 마지막 감속 0.7초 뒤 또는 앞차가 다시 빨라지면 즉시 0°로 푼다. 앞차 STOP(앞차 B1)이면 해제될 때까지 90°. 정방향 링크가 3.5초 끊기면 푼다. 모터는 90°를 약 0.4초에 움직인다.
+- 최대 각도는 앞차가 계속 느려지는 동안 유지하고, 마지막 감속 뒤 `BRAKE_HOLD_MS`(기본 2000 ms) 동안 유지한 뒤 0°로 푼다. 앞차가 다시 빨라져도 일찍 풀지 않는다. 앞차 STOP(앞차 B1)이면 해제될 때까지 90°. 정방향 링크가 3.5초 끊기면 푼다. 모터는 90°를 약 0.4초에 움직인다.
 - 뒷차 속도 = 광으로 받은 앞차 속도(추가 감속 없음). 모터는 제동만 표현한다. REAR_STATE의 rear_speed_x10 = front_speed_x10.
 - REAR_STATE(0x14, 16 byte)를 #2가 모터 이동 중(또는 방금 바뀐 뒤) 100 ms마다, 그 외에는 1초마다 보내며 #3이 그대로 전달한다. 레이아웃은 [WEB_CONTROL.md](WEB_CONTROL.md) 참조.
 

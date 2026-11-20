@@ -148,10 +148,10 @@ BER = error_bits / compared_bits. node 3 fragment 0의 flags bit3이 켜져 있�
 | 8 | brake_target_x10 u16 (모터가 향하는 각도) |
 | 10 | rear_speed_x10 u16 (0.1 %, = front_speed_x10; 0xFFFF = 없음) |
 | 12 | flags u8: bit0 정방향 링크 OK(3.5초 안에 정상 프레임), bit1 모터 움직임, bit2 앞차 STOP, bit3 해제 중(모터가 0°로 돌아가는 중) |
-| 13 | brake_source u8: 0 없음, 3 앞차 감속, 4 앞차 정지 (1, 2는 쓰지 않음) |
+| 13 | brake_source u8: 0 없음, 3 앞차 감속, 4 앞차 정지, 5 전원 자가 점검 (1, 2는 쓰지 않음) |
 | 14 | 마지막 정방향 광 seq 하위 16 bit u16 |
 
-km/h = % × 1.2 (0~100 % ↔ 0~120 km/h). 기준 구현은 `pc/protocol.py`의 `parse_rear_state`다.
+km/h = % × 0.8 (0~100 % ↔ 0~80 km/h). 기준 구현은 `pc/protocol.py`의 `parse_rear_state`다.
 
 ## 수신 에러 코드 (RX_STATUS 0x13)
 

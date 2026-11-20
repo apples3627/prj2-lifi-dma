@@ -86,10 +86,15 @@ sh scripts/flash_stm32.sh 2 ACTUAL_STLINK_SERIAL
 
 ```sh
 sh scripts/flash_stm32.sh 2
+# 권장(COM 5 V, DIP M0 OFF M1 OFF M2 ON M4 ON = 1/8 마이크로스텝)
 BRAKE_PULSES_90=400 sh scripts/flash_stm32.sh 2   # 90° 행정의 펄스 수(기본 50 = full step 1.8°/펄스; 1/2, 1/4, 1/8 마이크로스텝이면 100, 200, 400)
 BRAKE_DIR_INVERT=1 sh scripts/flash_stm32.sh 2    # 브레이크가 반대로 돌 때
 BRAKE_COM_GND=1 sh scripts/flash_stm32.sh 2       # 모듈 COM을 GND에 연결할 때(push-pull, active high 3.3 V)
 BRAKE_FULL_DECEL=50 sh scripts/flash_stm32.sh 2   # 90°에 해당하는 감속(%/s, 기본 100; 작을수록 민감)
+BRAKE_SELFTEST=0 sh scripts/flash_stm32.sh 2       # 전원 켤 때 0°→90°→0° 자가 점검 끄기(기본 켜짐)
+BRAKE_SELFTEST=2 sh scripts/flash_stm32.sh 2       # 모터 시험: 광 링크 무시, 0°↔90°를 2초씩 계속 왕복
+BRAKE_PULSE_US=200 sh scripts/flash_stm32.sh 2     # STP 펄스 폭(µs, 기본 50)
+BRAKE_PULSES_90=400 BRAKE_HOLD_MS=3000 sh scripts/flash_stm32.sh 2   # 감속 뒤 최대 각도 유지 시간(ms, 기본 2000)
 ```
 
 `BRAKE_EN_FREE=1`은 브레이크가 완전히 풀렸을 때 EN을 활성화한다(기본은 EN 비활성 = 드라이버 상시 활성).
