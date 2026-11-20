@@ -1,6 +1,8 @@
 # Step 1. 하드웨어 핀맵과 통신 규격
 
 > 이 문서는 Step1·2 설계/계측 설명이다. 전체 실행 구현에서 변경된 SPI byte pacing·LDR trigger·계측 주기·STOP/epoch 규칙은 `RUNTIME_CONTRACT.md` 및 `STM32_IMPLEMENTATION.md`가 우선한다.
+> **현재 구현에서 제거:** 조이스틱, 아날로그 온도 센서, 로터리 엔코더는 제거되었다. #1 입력은 슬라이드 가변저항(A0)과 보드 B1 정지 버튼뿐이다. 현재 핀맵은 `WIRING.md` 5절을 따르며, 아래 센서 관련 내용은 historic 기록이다.
+
 ## 1. 구성과 구현 가능 범위
 
 ```text

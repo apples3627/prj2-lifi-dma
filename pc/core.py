@@ -296,7 +296,6 @@ class AppState:
         self.last_frame = {}
         self.last_optical_ok = None
         self.last_tx_reference = None
-        self.joystick = None
         self.speed = None
         self.rear = None
         self.rear_frames = 0
@@ -305,7 +304,6 @@ class AppState:
         self.rx_status = {}
         self.rx_events = deque(maxlen=100)
         self.link_log = {k: deque(maxlen=60) for k in ("1tx", "1rx", "2rx", "2tx")}
-        self.drawing_frames = deque(maxlen=128)
         self.wave = None
         self.fft = None
         self.payload = None
@@ -384,13 +382,6 @@ class AppState:
                             seq,
                             now,
                         )
-                    else:
-                        self.joystick = (*sensors[:2], bool(sensors[4] & 1), now)
-                        if sensors[4] & (1 << 11):
-                            seq = struct.unpack_from("<I", f.data, 4)[0]
-                            self.drawing_frames.append(
-                                (f.run, f.epoch, seq, *sensors[:2], sensors[4])
-                            )
                     code = (sensors[4] >> 8) & 7
                     if 1 <= code <= 5:
                         seq = struct.unpack_from("<I", f.data, 4)[0]

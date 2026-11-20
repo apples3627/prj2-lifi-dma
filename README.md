@@ -10,12 +10,12 @@
 4. [STM32 구현 상세](docs/STM32_IMPLEMENTATION.md), [Uno 구현 상세](docs/UNO_IMPLEMENTATION.md)
 5. [패킷 규격과 구현 변경점](docs/RUNTIME_CONTRACT.md)
 6. [레이저가 켜지지 않을 때: #1 단독 출력 진단](docs/LASER_TROUBLESHOOTING.md)
-7. [STM32 한 대씩 연결해 UART로 센서 진단](docs/STM32_TEMP_TEST.md)
+7. [STM32 한 대씩 연결해 UART로 입력·수광 진단](docs/STM32_TEMP_TEST.md)
 8. [웹 페이지에서 명령 보내기·DMA ON/OFF 비교](docs/WEB_CONTROL.md)
 
 ## 기능
 
-- #1: 슬라이드 가변저항 속도 입력(`TX_ON_INPUT=speed`, 변화 시 송신 + 300ms 확인 + 1초 keep-alive, 5V 구동·10kΩ/15kΩ 분압, B1 정지)/온도 ADC scan, encoder 입력, GPIO에 직결한 레이저 NRZ OOK 광 송신(PN9 whitening), 원본 기준 데이터 전달.
+- #1: 슬라이드 가변저항 속도 입력(`sh scripts/flash_stm32.sh 1`, 변화 시 송신 + 300ms 확인 + 1초 keep-alive, 5V 구동·10kΩ/15kΩ 분압, B1 정지), GPIO에 직결한 레이저 NRZ OOK 광 송신(PN9 whitening), 원본 기준 데이터 전달.
 - #2: BPW34 포토다이오드 + MCP6022 TIA 수광부, 타이머 기반64 kS/s ADC, DMA circular 또는 EOC IRQ, 주변광 보상 NRZ 복조(PN9 de-whitening)·CRC, 연속256점 파형 snapshot.
 - 양방향 광 링크: 정방향 #1 D12 레이저 → #2 A0 BPW34, 역방향 #2 D7(KY-008 직결) → #1 A2 BPW34 TIA(속도 빌드). 뒷차가 받은 정방향 payload를 그대로 되돌려 보내는 ACK(echo)로 앞차가 일치 여부를 확인하고(B1 정지 요청 포함), 대시보드 센서 탭에 표시. #2 레이저는 D7에 연결(D12는 진단 펄스 핀).
 - 수신 상태: #1(ACK)·#2(정방향) 수신기가 RX_STATUS(0x13)로 에러 코드·카운터를 보고하고, 대시보드 "송수신 데이터" 탭과 `web/link-monitor.js`가 송수신 프레임과 함께 표시.

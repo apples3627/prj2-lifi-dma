@@ -580,14 +580,14 @@ void adc_start(uint8_t mode) {
         board_error(13);
     }
 #else
-    adc_len = NODE == 1 ? 48 : NODE == 2 ? 512 : 32;
-    ADC1->CR1 = NODE == 1 ? ADC_CR1_SCAN : 0;
+    adc_len = NODE == 2 ? 512 : 32;
+    ADC1->CR1 = 0;
     ADC1->CR2 = ADC_CR2_ADON;
     ADC1->SMPR1 = 6u;
-    ADC1->SMPR2 = NODE == 2 ? 5u : (NODE == 1 ? (6u | (6u << 3)) : 7u);
-    ADC1->SQR1 = NODE == 1 ? (2u << 20) : 0;
+    ADC1->SMPR2 = NODE == 2 ? 5u : 7u;
+    ADC1->SQR1 = 0;
     ADC1->SQR2 = 0;
-    ADC1->SQR3 = NODE == 1 ? (1u << 5) | (10u << 10) : 0;
+    ADC1->SQR3 = 0;
 #endif
     board_delay_us(5);
     ADC1->CR2 |= ADC_CR2_RSTCAL;
@@ -607,18 +607,11 @@ void adc_start(uint8_t mode) {
     t->DIER = 0;
     t->CCER = 0;
     if (NODE == 1) {
-#ifdef P2_DUAL_RX
         t->PSC = 0;
         t->ARR = 1124; /* 64 kS/s, same as #2 */
         t->CCR2 = 562;
         adc_period = 1125;
-#else
-        t->PSC = 71;
-        t->ARR = 999;
-        t->CCR2 = 500;
-        adc_period = 24000;
-#endif
-        /* PWM2 provides a rising internal OC2 edge at CCR2. PA1 stays analog. */
+        /* PWM2 provides a rising internal OC2 edge at CCR2 (no pin output). */
         t->CCMR1 = 7u << 12;
         t->CCER = TIM_CCER_CC2E;
         ADC1->CR2 |= 3u << 17;
@@ -734,7 +727,7 @@ void optical_stop(void) {
     OPT_TIM->CCR1 = 0;
     OPT_TIM->EGR = TIM_EGR_UG;
     OPT_TIM->SR = 0;
-#if NODE == 1 && defined(PRJ2_TX_ON_INPUT)
+#if NODE == 1
     GPIOA->BRR = 1u << 6;
     gpio_config(GPIOA, 6, 2);
 #endif
@@ -763,7 +756,7 @@ void optical_start(const uint8_t *packet, uint8_t rate) {
     OPT_TIM->EGR = TIM_EGR_UG;
     OPT_TIM->SR = 0;
     OPT_TIM->CNT = 0;
-#if NODE == 1 && defined(PRJ2_TX_ON_INPUT)
+#if NODE == 1
     gpio_config(GPIOA, 6, 11);
 #endif
     /* Preload for the next chip. #1's TIM3_UP request (and both IRQ paths)
@@ -864,21 +857,10 @@ bool board_init(void) {
     GPIOC->BSRR = 1u << 13;
     uart_config(&ports[0], USART1, DMA1_Channel4, DMA1_Channel5, 4, 5);
     if (NODE == 1) {
-        gpio_config(GPIOA, 1, 0);
-        gpio_config(GPIOC, 0, 0);
-        gpio_config(GPIOC, 1, 8);
-        GPIOC->BSRR = 1u << 1;
-        gpio_config(GPIOB, 0, 8);
-        gpio_config(GPIOB, 1, 8);
-        gpio_config(GPIOB, 10, 8);
-        GPIOB->BSRR = (1u << 0) | (1u << 1) | (1u << 10);
-#ifdef PRJ2_TX_ON_INPUT
+        /* D12 / PA6: KY-008 laser, held low between frames. */
         GPIOA->BRR = 1u << 6;
         gpio_config(GPIOA, 6, 2);
-#else
-        gpio_config(GPIOA, 6, 11);
-#endif
-        for (unsigned i = 7; i <= 9; i++)
+        for (unsigned i = 7; i <= 9; i++) /* optional status RGB, PB8 = DMA mode */
             gpio_config(GPIOB, i, 3);
     }
     if (NODE == 2)
@@ -888,7 +870,7 @@ bool board_init(void) {
     gpio_config(GPIOA, 4, 0); /* A2: rear-car BPW34 TIA output */
 #endif
 #if NODE == 2
-    /* D7 / PA8: rear-car laser driver gate (TIM1_CH1), idle low. */
+    /* D7 / PA8: rear-car KY-008 laser (TIM1_CH1), idle low. */
     RCC->APB2ENR |= RCC_APB2ENR_TIM1EN;
     GPIOA->BRR = 1u << 8;
     gpio_config(GPIOA, 8, 11);

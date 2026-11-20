@@ -80,7 +80,7 @@ sh scripts/flash_stm32.sh 1
 sh scripts/flash_stm32.sh 2 ACTUAL_STLINK_SERIAL
 ```
 
-#1은 `TX_ON_INPUT` 모드를 선택할 수 있다: `TX_ON_INPUT=speed sh scripts/flash_stm32.sh 1`(슬라이드 가변저항 속도 모드), `TX_ON_INPUT=1`(조이스틱), `TX_ON_INPUT=draw`(조이스틱 그림판). 지정하지 않으면 일반 연속 송신이다.
+#1 펌웨어는 슬라이드 가변저항 속도 빌드 하나뿐이다. `sh scripts/flash_stm32.sh 1`로 업로드한다(`TX_ON_INPUT=speed sh scripts/flash_stm32.sh 1`도 계속 허용되지만 다른 값은 오류다).
 
 스크립트는 OpenOCD `program ... verify reset exit`를 사용한다. 업로드 성공 후 해당 보드의 라벨과 firmware node 번호를 맞춰 둔다. Windows에서 STM32CubeProgrammer를 쓰면 ST-LINK의 serial을 선택하고 해당 `.elf`를 업로드한다. `.bin`을 사용할 때의 시작 주소는 `0x08000000`이다.
 

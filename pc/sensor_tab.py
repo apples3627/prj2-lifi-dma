@@ -3,7 +3,7 @@
 from PySide6 import QtCore, QtWidgets
 
 
-DRIVE_MESSAGES = {1: "전진", 2: "후진", 3: "좌회전", 4: "우회전", 5: "정지"}
+DRIVE_MESSAGES = {5: "정지"}
 
 
 class SensorTab(QtWidgets.QWidget):
@@ -26,7 +26,7 @@ class SensorTab(QtWidgets.QWidget):
         for index, (key, title) in enumerate(
             (
                 ("light", "#3 조도 센서"),
-                ("joystick", "#1 입력 · 슬라이드 가변저항 / 조이스틱"),
+                ("slider", "#1 슬라이드 가변저항"),
                 ("flame", "#2 BPW34 수광부 · MCP6022 TIA"),
                 ("emitter", "#1 광원 · D12 / PA6"),
                 ("rear", "#2 뒷차 ACK · 역방향 광 (#2 D7 → #1 A2)"),
@@ -71,7 +71,7 @@ class SensorTab(QtWidgets.QWidget):
             )
         elif state.received_message is not None:
             code, seq, received = state.received_message
-            self.message.setText(DRIVE_MESSAGES[code])
+            self.message.setText(DRIVE_MESSAGES.get(code, f"메시지 {code}"))
             self.message_info.setText(
                 f"마지막 수신 · 프레임 {seq} · CRC OK · {max(0, now - received):.1f}초 전"
             )
@@ -86,22 +86,15 @@ class SensorTab(QtWidgets.QWidget):
 
         if speed is not None:
             percent, raw, stop, _, seen = speed
-            self.values["joystick"].setText(
+            self.values["slider"].setText(
                 f"속도 {percent}% · 슬라이더 ADC {raw} / 4095\n"
                 + ("B1 정지 유지\n" if stop else "")
                 + f"광 복조 CRC OK · {self.age_label(now, seen)}"
             )
-        elif state.joystick is not None:
-            x, y, pressed, seen = state.joystick
-            self.values["joystick"].setText(
-                f"X {x} / 4095    Y {y} / 4095\n"
-                f"스위치 {'눌림' if pressed else '해제'} · 광 복조 CRC OK\n"
-                f"{self.age_label(now, seen)}"
-            )
         if state.payload and state.payload["status"] & 16:
-            self.values["joystick"].setText("PRBS 시험 중 · 조이스틱 값 대기")
-        elif state.joystick is None and speed is None:
-            self.values["joystick"].setText("CRC를 통과한 #1 입력 프레임 대기")
+            self.values["slider"].setText("PRBS 시험 중 · 슬라이더 값 대기")
+        elif speed is None:
+            self.values["slider"].setText("CRC를 통과한 #1 속도 프레임 대기")
 
         if state.wave is not None:
             _, samples, meta = state.wave

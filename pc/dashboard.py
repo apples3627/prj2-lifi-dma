@@ -90,7 +90,6 @@ class Dashboard:
             controls.addWidget(button)
             if label in ("자동 DMA/IRQ 비교", "CPU 기준 보정", "지터 진단"):
                 self.cluster_controls.append(button)
-        from .drawing_tab import DrawingTab
         from .sensor_tab import SensorTab
         from .link_tab import LinkTab
 
@@ -103,8 +102,6 @@ class Dashboard:
         self.tabs.addTab(self.sensor_tab, "센서 및 광원")
         self.link_tab = LinkTab()
         self.tabs.addTab(self.link_tab, "송수신 데이터")
-        self.drawing_tab = DrawingTab()
-        self.tabs.addTab(self.drawing_tab, "광 조이스틱 그림판")
         plots = QtWidgets.QGridLayout()
         layout.addLayout(plots)
         self.wave = pg.PlotWidget(title="ADC waveform · 256 samples · 64 kS/s")
@@ -155,7 +152,6 @@ class Dashboard:
     def tick(self):
         self.engine.tick()
         state = self.engine.state
-        self.drawing_tab.consume(state.drawing_frames)
         self.status.setText(self.engine.status)
         now = time.monotonic()
         live = {n for n, seen in state.last_frame.items() if now - seen <= 4}
@@ -250,7 +246,7 @@ class Dashboard:
             self.payload.setText(
                 f"Restored {'TEST PRBS' if p['status'] & 16 else 'SENSOR'} payload · seq {p['seq']} · CRC {'OK' if p['status'] & 4 else 'FAIL'} · {p['raw']}"
                 + (
-                    f" · X/Y={p['sensors'][0]}/{p['sensors'][1]} TempADC={p['sensors'][2]} Encoder={p['sensors'][3]}"
+                    f" · 슬라이더 ADC={p['sensors'][0]} 속도={p['sensors'][1]}%"
                     if p["status"] & 4 and not p["status"] & 16
                     else ""
                 )

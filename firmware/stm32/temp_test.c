@@ -3,8 +3,8 @@
 #include <stdbool.h>
 
 #if NODE == 1
-static const uint8_t channels[] = {0, 1, 10};
-static const char columns[] = "ms,vrx,vry,temp,sw,pa6\r\n";
+static const uint8_t channels[] = {0, 4}; /* A0 slider, A2 BPW34 TIA */
+static const char columns[] = "ms,slider,pd_ao,pa6\r\n";
 #elif NODE == 2
 static const uint8_t channels[] = {0};
 static const char columns[] = "ms,pd_ao,min,max,span,samples\r\n";
@@ -116,8 +116,8 @@ static void init(void) {
     GPIOA->BRR = (1u << 5) | (1u << 6);
     GPIOA->CRL = (GPIOA->CRL & ~((15u << 20) | (15u << 24))) |
                  (2u << 20) | (2u << 24);
-    GPIOC->BSRR = (1u << 1) | (1u << 13);
-    GPIOC->CRL = (GPIOC->CRL & ~0xffu) | (8u << 4); /* PC0 analog, PC1 pull-up. */
+    GPIOA->CRL &= ~(15u << 16); /* PA4 (A2) analog */
+    GPIOC->BSRR = 1u << 13;
     GPIOC->CRH = (GPIOC->CRH & ~(15u << 20)) | (8u << 20); /* B1 pull-up. */
 #endif
     USART2->BRR = 69; /* 8 MHz / 115200 rounded. */
@@ -181,8 +181,6 @@ void Reset_Handler(void) {
             put_number(values[i]);
         }
 #if NODE == 1
-        put_char(',');
-        put_number(!(GPIOC->IDR & (1u << 1)));
         put_char(',');
         put_number(laser_high);
 #else

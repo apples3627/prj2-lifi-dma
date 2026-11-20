@@ -11,8 +11,8 @@ static prj2_probe_snapshot_t cpu_previous;
 static prj2_trigger_diag_result_t diagnostic;
 static p2_frame_t received;
 static uint16_t block[256];
-#if NODE != 2
-static uint16_t sensor[3];
+#if NODE == 3
+static uint16_t sensor[1]; /* photoresistor ambient ADC */
 #endif
 static uint32_t command_id, last_applied_id, last_applied_run;
 static p2_frame_t command;
@@ -115,9 +115,10 @@ static void credit(unsigned link, uint8_t type, uint32_t seq) {
 #endif
 
 #if NODE == 1
+/* #1 front car: KY-008 laser on D12/PA6 (forward data), BPW34 TIA on A2/PA4
+ * (rear car's ACK), slide potentiometer on A0/PA0 (speed), B1 = STOP. */
 static uint8_t tx_packet[35], tx_payload[16];
-#ifdef P2_DUAL_RX
-static uint32_t rx_tx_count; /* optical frames this receiver node sent */
+static uint32_t rx_tx_count; /* optical frames this node sent */
 /* Recently sent payloads, to check the rear car's echo (ACK). */
 #define SENT_HISTORY 8u
 typedef struct {
@@ -135,31 +136,22 @@ static bool sent_match(uint32_t seq, const uint8_t *payload) {
             return false;
     return true;
 }
-#endif
 static uint32_t optical_seq;
 static bool was_emitting;
-static int16_t encoder_count;
-static uint8_t encoder_previous;
-#ifdef PRJ2_TX_ON_INPUT
-#ifndef PRJ2_TX_SPEED
-static bool axes_ready;
-static uint16_t center_x, center_y;
-#endif
-#if defined(PRJ2_TX_SPEED)
 /* Slide potentiometer (ELB030638, 0..5 V) sets the car speed 0..100 %. Its
  * output reaches PA0 through 10k/15k (5 V -> ~3.0 V, ADC ~3720), the wiring
  * the Little Highway web simulator assumes. A frame is sent when the speed
  * changes, repeated 300 ms later, then every 1 s as a keep-alive so receivers
  * that time out (the simulator drops data after 3.5 s) keep the speed.
  * Payload: [0..1] filtered slider ADC (0 while STOP), [2..3] speed %,
- * flags SPEED_FRAME/SPEED_STOP, message code 5 while stopped. */
+ * [4..7] 0, [8..9] flags SPEED_FRAME/SPEED_STOP (+ message code 5 while
+ * stopped), [10..11] seq, [12..15] ms. */
 enum { SPEED_FRAME = 1u << 13, SPEED_STOP = 1u << 14, DRIVE_STOP = 5 };
 enum { SLIDER_LOW = 60u, SLIDER_SPAN = 3640u, SLIDER_HYSTERESIS = 12u };
 enum { SPEED_REPEAT_MS = 300u, SPEED_KEEPALIVE_MS = 1000u };
-static uint32_t slider_q4;        /* IIR-filtered slider ADC, Q4 */
-static bool slider_ready, speed_stopped, speed_repeat;
+static uint32_t slider_q4; /* IIR-filtered slider ADC, Q4 */
+static bool slider_ready, speed_stopped, speed_repeat, sent_stopped;
 static uint8_t speed = 0xff, sent_speed = 0xff, stop_speed;
-static bool sent_stopped;
 static uint32_t speed_sent_at;
 
 static uint16_t slider_raw(void) { return (uint16_t)(slider_q4 >> 4); }
@@ -190,48 +182,21 @@ static void slider_update(uint32_t sum256) {
     if (target != speed && (delta > limit || target == 0u || target == 100u))
         speed = (uint8_t)target;
 }
-#elif defined(PRJ2_TX_DRAW)
-enum { DRAW_FRAME = 1u << 11, DRAW_PEN_DOWN = 1u << 12 };
-static uint16_t draw_x, draw_y;
-static bool draw_pen_down;
 
-static unsigned distance(uint16_t a, uint16_t b) { return a >= b ? a - b : b - a; }
-#else
-enum { DRIVE_FORWARD = 1, DRIVE_REVERSE, DRIVE_LEFT, DRIVE_RIGHT, DRIVE_STOP };
-static uint8_t last_direction, last_command;
-
-static uint8_t joystick_direction(void) {
-    if (!axes_ready)
-        return 0;
-    int x = (int)sensor[0] - center_x;
-    int y = (int)sensor[1] - center_y;
-    int ax = x < 0 ? -x : x;
-    int ay = y < 0 ? -y : y;
-    if (ax < 320 && ay < 320)
-        return 0;
-    if (ax < 480 && ay < 480)
-        return last_direction;
-    if (ax > ay)
-        return x < 0 ? DRIVE_LEFT : DRIVE_RIGHT;
-    return y < 0 ? DRIVE_REVERSE : DRIVE_FORWARD;
-}
-#endif /* PRJ2_TX_SPEED / PRJ2_TX_DRAW */
-
-static uint8_t raw_buttons, stable_buttons, pending_buttons;
-static uint32_t buttons_changed;
-
-static void poll_tx_buttons(uint32_t now, uint8_t buttons) {
-    if (buttons != raw_buttons) {
-        raw_buttons = buttons;
-        buttons_changed = now;
+static bool stop_raw, stop_stable, stop_pressed;
+static uint32_t stop_changed;
+static void poll_stop_button(void) {
+    bool raw = !(GPIOC->IDR & (1u << 13));
+    if (raw != stop_raw) {
+        stop_raw = raw;
+        stop_changed = board_ms;
     }
-    if (now - buttons_changed >= 25u) {
-        pending_buttons |= raw_buttons & ~stable_buttons;
-        stable_buttons = raw_buttons;
+    if (board_ms - stop_changed >= 25u && raw != stop_stable) {
+        stop_stable = raw;
+        if (raw)
+            stop_pressed = true;
     }
 }
-#endif
-#ifndef PRJ2_TX_DRAW
 static void make_reference(void) {
     p2_frame_t f;
     frame_init(&f, P2_TX_REFERENCE, 22);
@@ -242,47 +207,36 @@ static void make_reference(void) {
         f.data[6 + i] = tx_payload[i];
     upstream(&f);
 }
-#endif
 static void tx_poll(void) {
-    uint8_t ab = GPIOB->IDR & 3u;
-    static const int8_t steps[16] = {0, -1, 1, 0, 1, 0, 0, -1, -1, 0, 0, 1, 0, 1, -1, 0};
-    encoder_count += steps[(encoder_previous << 2) | ab];
-    encoder_previous = ab;
     if (was_emitting && !optical_busy()) {
-#ifndef PRJ2_TX_DRAW
         p2_frame_t f;
         frame_init(&f, P2_TX_DONE, 4);
         p2_put32(f.data, optical_seq);
         upstream(&f);
-#endif
         was_emitting = false;
         optical_seq++;
     }
-    uint16_t buttons = ((GPIOC->IDR & (1u << 1)) ? 0 : 1) |
-                       ((GPIOB->IDR & (1u << 10)) ? 0 : 2);
-    uint16_t field0 = sensor[0], field1 = sensor[1];
-#if defined(PRJ2_TX_SPEED)
-    poll_tx_buttons(board_ms, (GPIOC->IDR & (1u << 13)) ? 0 : 4);
+    poll_stop_button();
     if (paused || command_pending) {
-        pending_buttons = 0;
+        stop_pressed = false;
         return;
     }
     if (optical_busy())
         return;
+    uint16_t field0 = 0, field1 = 0, flags = 0;
     if (test_pattern) {
         /* SET_TEST: PRBS frames back to back, so a DMA/IRQ comparison gets
-         * enough bits for BER without reflashing the continuous build. */
-        pending_buttons = 0;
-        buttons = 0;
+         * enough bits for BER. */
+        stop_pressed = false;
     } else {
         if (!slider_ready || speed > 100u)
             return;
-        if (pending_buttons & 4u) {
+        if (stop_pressed) {
             speed_stopped = true;
             stop_speed = speed;
         } else if (speed_stopped && (speed > stop_speed + 2u || speed + 2u < stop_speed))
             speed_stopped = false; /* moving the slider by 3 % or more resumes */
-        pending_buttons = 0;
+        stop_pressed = false;
         bool changed = speed != sent_speed || speed_stopped != sent_stopped;
         uint32_t wait = speed_repeat ? SPEED_REPEAT_MS : SPEED_KEEPALIVE_MS;
         if (!changed && board_ms - speed_sent_at < wait)
@@ -293,85 +247,31 @@ static void tx_poll(void) {
         sent_stopped = speed_stopped;
         field0 = speed_stopped ? 0u : slider_raw();
         field1 = speed_stopped ? 0u : speed;
-        buttons = SPEED_FRAME | (speed_stopped ? SPEED_STOP | ((uint16_t)DRIVE_STOP << 8) : 0u);
+        flags = SPEED_FRAME | (speed_stopped ? SPEED_STOP | ((uint16_t)DRIVE_STOP << 8) : 0u);
     }
-#elif defined(PRJ2_TX_DRAW)
-    poll_tx_buttons(board_ms, buttons & 1u);
-    if (paused || command_pending || test_pattern) {
-        pending_buttons = 0;
-        draw_pen_down = false;
-        return;
-    }
-    if (!axes_ready || optical_busy())
-        return;
-    bool clear = pending_buttons & 1u;
-    unsigned dx = distance(sensor[0], center_x);
-    unsigned dy = distance(sensor[1], center_y);
-    unsigned threshold = draw_pen_down ? 120u : 200u;
-    bool pen = !clear && !(stable_buttons & 1u) && (dx >= threshold || dy >= threshold);
-    bool moved = distance(sensor[0], draw_x) >= 64u || distance(sensor[1], draw_y) >= 64u;
-    if (!clear && pen == draw_pen_down && !(pen && moved))
-        return;
-    buttons = DRAW_FRAME | (pen ? DRAW_PEN_DOWN : 0) | (clear ? 1u : 0);
-    pending_buttons = 0;
-    draw_pen_down = pen;
-    draw_x = sensor[0];
-    draw_y = sensor[1];
-#elif defined(PRJ2_TX_ON_INPUT)
-    poll_tx_buttons(board_ms, (buttons & 1u) | ((GPIOC->IDR & (1u << 13)) ? 0 : 4));
-    uint8_t direction = joystick_direction();
-    if (paused || command_pending) {
-        pending_buttons = 0;
-        last_direction = direction;
-        return;
-    }
-    if (!direction)
-        last_direction = 0;
-    bool new_direction = direction && direction != last_direction && !(stable_buttons & 1u);
-    if (optical_busy() || (!pending_buttons && !new_direction))
-        return;
-    uint8_t message = direction;
-    if (pending_buttons & 1u)
-        message = DRIVE_STOP;
-    else if (!message && pending_buttons & 4u)
-        message = last_command;
-    if (message && !test_pattern)
-        last_command = message;
-    /* Existing button bits occupy 0..2. Message ID occupies bits 8..10. */
-    buttons |= pending_buttons;
-    buttons |= (uint16_t)message << 8;
-    pending_buttons = 0;
-    last_direction = direction;
-#else
-    if (paused || command_pending || optical_busy())
-        return;
-#endif
     if (test_pattern)
         p2_prbs_payload(tx_payload, optical_seq);
     else {
         p2_put16(tx_payload, field0);
         p2_put16(tx_payload + 2, field1);
-        p2_put16(tx_payload + 4, sensor[2]);
-        p2_put16(tx_payload + 6, (uint16_t)encoder_count);
-        p2_put16(tx_payload + 8, buttons);
+        p2_put16(tx_payload + 4, 0);
+        p2_put16(tx_payload + 6, 0);
+        p2_put16(tx_payload + 8, flags);
         p2_put16(tx_payload + 10, (uint16_t)optical_seq);
         p2_put32(tx_payload + 12, board_ms);
     }
     p2_optical_packet(tx_packet, run_id, epoch, optical_seq, rate_id,
                       (board_mode ? 1 : 0) | (test_pattern ? 2 : 0) | (amc ? 4 : 0), tx_payload);
     /* Best-effort analyzer reference. Optical timing is local to this board. */
-#ifndef PRJ2_TX_DRAW
     make_reference();
-#endif
-#ifdef P2_DUAL_RX
-    sent[optical_seq % SENT_HISTORY].seq = optical_seq;
-    sent[optical_seq % SENT_HISTORY].at = board_ms;
-    sent[optical_seq % SENT_HISTORY].valid = true;
-    sent[optical_seq % SENT_HISTORY].acked = sent[optical_seq % SENT_HISTORY].timed_out = false;
-    rx_tx_count++;
+    sent_frame_t *e = &sent[optical_seq % SENT_HISTORY];
+    e->seq = optical_seq;
+    e->at = board_ms;
+    e->valid = true;
+    e->acked = e->timed_out = false;
     for (unsigned i = 0; i < 16; i++)
-        sent[optical_seq % SENT_HISTORY].payload[i] = tx_payload[i];
-#endif
+        e->payload[i] = tx_payload[i];
+    rx_tx_count++;
     optical_start(tx_packet, rate_id);
     was_emitting = true;
 }
@@ -806,21 +706,12 @@ static void reset_epoch(void) {
 #if NODE == 1
     was_emitting = false;
     optical_seq = 0;
-#ifdef P2_DUAL_RX
     for (unsigned i = 0; i < SENT_HISTORY; i++)
         sent[i].valid = false;
-#endif
-#ifdef PRJ2_TX_ON_INPUT
-    pending_buttons = 0;
-#endif
-#ifdef PRJ2_TX_DRAW
-    draw_pen_down = false;
-#endif
-#ifdef P2_DUAL_RX
+    stop_pressed = false;
     p2_demod_init(&demod, rate_id);
     rx_reset();
     rx_tx_count = 0;
-#endif
 #elif NODE == 2
     p2_demod_init(&demod, rate_id);
     rx_reset();
@@ -1269,29 +1160,13 @@ int main(void) {
         uint32_t first;
         if ((!command_pending || !local_started) && adc_half(block, &first)) {
 #if NODE == 1
-#ifdef P2_DUAL_RX
             if (demod.index != first) {
                 p2_demod_init(&demod, rate_id);
                 demod.index = first;
             }
             p2_demod_samples(&demod, block, 256, demodulated, 0);
             rx_block(block, 256);
-            sensor[0] = (uint16_t)(adc_aux_sum >> 8);
-            sensor[1] = sensor[2] = 0; /* PA1/PC0 are not sampled in this build */
             slider_update(adc_aux_sum);
-#else
-            sensor[0] = block[21];
-            sensor[1] = block[22];
-            sensor[2] = block[23];
-#endif
-#if defined(PRJ2_TX_SPEED)
-#elif defined(PRJ2_TX_ON_INPUT)
-            if (!axes_ready) {
-                center_x = sensor[0];
-                center_y = sensor[1];
-                axes_ready = true;
-            }
-#endif
 #elif NODE == 2
             if (demod.index != first) {
                 p2_demod_init(&demod, rate_id);

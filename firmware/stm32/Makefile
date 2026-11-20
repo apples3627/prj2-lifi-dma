@@ -2,24 +2,11 @@ NODE ?= 1
 ROOT := ../..
 CMSIS_INCLUDE ?= $(ROOT)/.deps/cmsis/include
 OUT := $(ROOT)/build/stm32-node$(NODE)
-ifeq ($(TX_ON_INPUT),1)
-ifneq ($(NODE),1)
-$(error TX_ON_INPUT=1 requires NODE=1)
-endif
-OUT := $(OUT)-input-tx
-TX_FLAGS := -DPRJ2_TX_ON_INPUT=1
-else ifeq ($(TX_ON_INPUT),speed)
-ifneq ($(NODE),1)
-$(error TX_ON_INPUT=speed requires NODE=1)
-endif
-OUT := $(OUT)-speed-tx
-TX_FLAGS := -DPRJ2_TX_ON_INPUT=1 -DPRJ2_TX_SPEED=1
-else ifeq ($(TX_ON_INPUT),draw)
-ifneq ($(NODE),1)
-$(error TX_ON_INPUT=draw requires NODE=1)
-endif
-OUT := $(OUT)-draw-tx
-TX_FLAGS := -DPRJ2_TX_ON_INPUT=1 -DPRJ2_TX_DRAW=1
+# #1 has a single build (slide pot speed + KY-008 TX + BPW34 ACK RX).
+# TX_ON_INPUT=speed is accepted for old commands; the joystick/draw builds
+# were removed with the joystick, temperature sensor and rotary encoder.
+ifneq ($(filter 1 draw,$(TX_ON_INPUT)),)
+$(error TX_ON_INPUT=$(TX_ON_INPUT) was removed with the joystick; build NODE=1 without it)
 endif
 CC := arm-none-eabi-gcc
 CFLAGS := -mcpu=cortex-m3 -mthumb -std=c11 -Os -g3 -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -DSTM32F103xB -DNODE=$(NODE) -I$(CMSIS_INCLUDE) -I../common -I../measurement
@@ -29,7 +16,7 @@ SOURCES := startup.c board.c main.c ../common/prj2_protocol.c ../common/prj2_met
 all: $(OUT).bin
 $(OUT).elf: $(SOURCES) $(HEADERS) board.h linker.ld ../common/prj2_protocol.h ../common/prj2_signal.h ../common/prj2_twiddle.inc
 	mkdir -p $(ROOT)/build
-	$(CC) $(CFLAGS) $(TX_FLAGS) -nostdlib -Wl,--gc-sections,-Map,$(OUT).map -Tlinker.ld $(SOURCES) -lgcc -o $@
+	$(CC) $(CFLAGS) -nostdlib -Wl,--gc-sections,-Map,$(OUT).map -Tlinker.ld $(SOURCES) -lgcc -o $@
 	arm-none-eabi-size $@
 $(OUT).bin: $(OUT).elf
 	arm-none-eabi-objcopy -O binary $< $@

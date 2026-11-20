@@ -12,7 +12,7 @@
 
 ## #1만 사용하는 출력 진단
 
-본 프로그램과 별개의 진단 이미지다. Laser/Flame/Joystick·UART·#3·Uno·PC 대시보드가 없어도 PA6 출력을 확인할 수 있다. 내부 HSI8MHz를 사용하므로 ST-LINK의 외부8MHz clock 연결 문제도 우회한다.
+본 프로그램과 별개의 진단 이미지다. Laser/Flame·UART·#3·Uno·PC 대시보드가 없어도 PA6 출력을 확인할 수 있다. 내부 HSI8MHz를 사용하므로 ST-LINK의 외부8MHz clock 연결 문제도 우회한다.
 
 ```sh
 make -C firmware/stm32 laser-test
