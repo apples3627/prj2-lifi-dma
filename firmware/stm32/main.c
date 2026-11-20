@@ -29,6 +29,20 @@ static uint8_t command_mask;
 #define CHILD_RETRY_MS 300u
 #define RESUME_WINDOW_MS 3000u
 static uint32_t forward_at, resume_id, resume_at, resume_started;
+static uint8_t child_seen; /* links that sent any ACK for the current command */
+/* FAILED reasons after the 14 s timeout: 2 neither child answered,
+ * 3 #1 (USART3) never answered, 4 #2 (USART1) never answered,
+ * 5 every child answered but at least one never reached APPLIED. */
+static uint8_t timeout_reason(void) {
+    uint8_t silent = (uint8_t)(~child_seen & 3u);
+    if (silent == 3u)
+        return 2;
+    if (silent == 2u)
+        return 3;
+    if (silent == 1u)
+        return 4;
+    return 5;
+}
 static uint8_t resume_mask;
 static bool resume_active;
 static p2_frame_t resume_frame;
@@ -634,6 +648,9 @@ static void receive_command(p2_frame_t *f) {
     local_started = local_finished = false;
     command_mask = 0;
 #if NODE == 3
+    child_seen = 0;
+#endif
+#if NODE == 3
     command.source = 3;
     command.seq = sequences[P2_CONTROL]++;
     resume_active = false; /* a new command supersedes the previous resume */
@@ -646,7 +663,11 @@ static void command_poll(void) {
     if (!command_pending)
         return;
     if (board_ms - command_started > 14000) {
+#if NODE == 3
+        ack(command_id, P2_ACK_FAILED, timeout_reason());
+#else
         ack(command_id, P2_ACK_FAILED, 2);
+#endif
         command_pending = false;
         paused = true;
         optical_stop();
@@ -745,6 +766,9 @@ static void process_frame(unsigned link, p2_frame_t *f) {
         wave_wait = false;
     }
 #elif NODE == 3
+    if (f->type == P2_ACK && f->length == 8 && command_pending && link < 2 &&
+        p2_u32(f->data) == command_id)
+        child_seen |= 1u << link;
     if (f->type == P2_ACK && f->length == 8 && f->data[4] == P2_ACK_APPLIED && link < 2) {
         uint32_t id = p2_u32(f->data);
         if (command_pending && id == command_id) {

@@ -71,7 +71,10 @@ payload `<IBBH`: command_id, state, reason, applied_epoch.
 | 0 PENDING | #3이 받았고 #1/#2 적용을 기다리는 중 | 계속 대기 |
 | 1 APPLIED | #1, #2, #3 모두 적용 완료 | `run`이 내 run이고 `applied_epoch == target_epoch`이면 완료 |
 | 2 FAILED, reason 1 | 다른 명령(#3 자동 속도 조절 등) 진행 중 | 약 1초 뒤 **같은 command_id**로 재전송 |
-| 2 FAILED, reason 2 | #1/#2가 14초 안에 응답하지 않음 | 중단. #1/#2 HELLO가 들어오는지, #1 PA9/PA10 ↔ #3 PB11/PB10과 #2 PA9/PA10 ↔ #3 PA10/PA9 교차 배선, 공통 GND 확인 |
+| 2 FAILED, reason 2 | 14초 동안 #1, #2 **둘 다** 아무 ACK도 보내지 않음 | #3 TX → #1/#2 RX 배선(#3 D6→#1 D2, #3 D8→#2 D2), 공통 GND |
+| 2 FAILED, reason 3 | **#1만** 아무 ACK도 보내지 않음 | #3 D6(PB10) → #1 D2(PA10) 선, #1 전원·펌웨어 |
+| 2 FAILED, reason 4 | **#2만** 아무 ACK도 보내지 않음 | #3 D8(PA9) → #2 D2(PA10) 선, #2 전원·펌웨어 |
+| 2 FAILED, reason 5 | 두 보드 모두 명령을 받았지만 하나 이상이 적용을 끝내지 못함 | 보드가 다른 명령 처리 중이거나 멈춤. 해당 보드 리셋 |
 
 - #3은 명령을 #1/#2에 보낸 뒤 각 보드의 APPLIED ACK가 올 때까지 300ms마다 다시 보낸다. 전환 후 재개(START)도 두 보드가 ACK할 때까지 최대 3초 동안 다시 보낸다. 그래서 UART 프레임 한두 개가 빠져도 전환이 끝난다. reason 2는 보드 하나가 14초 내내 응답하지 않은 경우, 즉 배선·전원·펌웨어 문제다.
 - APPLIED가 4초(CALIBRATE는 20초) 안에 오지 않으면 같은 바이트를 다시 보낸다. 3번까지 시도한다.
