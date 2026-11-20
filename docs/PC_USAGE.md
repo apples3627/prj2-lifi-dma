@@ -28,7 +28,7 @@ python -m pc.dashboard --port /dev/cu.usbmodemXXXX --baud 500000 --no-auto
 
 #### 웹 시뮬레이터(Little Highway)
 
-데스크톱 Chrome/Edge에서 https://lifi-little-highway-ire.ireman0811.chatgpt.site/ 를 연다. 입력 모드를 "PRJ2 · 우노 USB"로 선택하고 "우노 USB 연결"을 눌러 Uno 포트를 고른다(500,000 baud). 앞차 속도는 #1의 유선 TX_REFERENCE에서, 뒷차 속도는 #2가 CRC를 통과한 광 프레임에서 가져오며 0~5V를 0~120 km/h로 표시한다. Uno 포트는 한 프로그램만 열 수 있으므로 PC 대시보드를 먼저 닫는다.
+데스크톱 Chrome/Edge에서 https://lifi-little-highway-ire.ireman0811.chatgpt.site/ 를 연다. 입력 모드를 "PRJ2 · 우노 USB"로 선택하고 "우노 USB 연결"을 눌러 Uno 포트를 고른다(500,000 baud). 앞차 속도는 #1의 유선 TX_REFERENCE에서, 뒷차 속도는 #2가 CRC를 통과한 광 프레임에서 가져오며 0~5V를 0~120 km/h로 표시한다. Uno 포트는 한 프로그램만 열 수 있으므로 PC 대시보드를 먼저 닫는다. 웹 페이지에서 DMA ON/OFF 같은 명령을 보내는 규칙은 [WEB_CONTROL.md](WEB_CONTROL.md)를 따른다.
 
 #### 변조 방식
 

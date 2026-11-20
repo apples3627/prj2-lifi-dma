@@ -207,25 +207,34 @@ static void tx_poll(void) {
         pending_buttons = 0;
         return;
     }
-    if (!slider_ready || speed > 100u || optical_busy())
+    if (optical_busy())
         return;
-    if (pending_buttons & 4u) {
-        speed_stopped = true;
-        stop_speed = speed;
-    } else if (speed_stopped && (speed > stop_speed + 2u || speed + 2u < stop_speed))
-        speed_stopped = false; /* moving the slider by 3 % or more resumes */
-    pending_buttons = 0;
-    bool changed = speed != sent_speed || speed_stopped != sent_stopped;
-    uint32_t wait = speed_repeat ? SPEED_REPEAT_MS : SPEED_KEEPALIVE_MS;
-    if (!changed && board_ms - speed_sent_at < wait)
-        return;
-    speed_repeat = changed; /* quick confirmation after a change, then keep-alive */
-    speed_sent_at = board_ms;
-    sent_speed = speed;
-    sent_stopped = speed_stopped;
-    field0 = speed_stopped ? 0u : slider_raw();
-    field1 = speed_stopped ? 0u : speed;
-    buttons = SPEED_FRAME | (speed_stopped ? SPEED_STOP | ((uint16_t)DRIVE_STOP << 8) : 0u);
+    if (test_pattern) {
+        /* SET_TEST: PRBS frames back to back, so a DMA/IRQ comparison gets
+         * enough bits for BER without reflashing the continuous build. */
+        pending_buttons = 0;
+        buttons = 0;
+    } else {
+        if (!slider_ready || speed > 100u)
+            return;
+        if (pending_buttons & 4u) {
+            speed_stopped = true;
+            stop_speed = speed;
+        } else if (speed_stopped && (speed > stop_speed + 2u || speed + 2u < stop_speed))
+            speed_stopped = false; /* moving the slider by 3 % or more resumes */
+        pending_buttons = 0;
+        bool changed = speed != sent_speed || speed_stopped != sent_stopped;
+        uint32_t wait = speed_repeat ? SPEED_REPEAT_MS : SPEED_KEEPALIVE_MS;
+        if (!changed && board_ms - speed_sent_at < wait)
+            return;
+        speed_repeat = changed; /* quick confirmation after a change, then keep-alive */
+        speed_sent_at = board_ms;
+        sent_speed = speed;
+        sent_stopped = speed_stopped;
+        field0 = speed_stopped ? 0u : slider_raw();
+        field1 = speed_stopped ? 0u : speed;
+        buttons = SPEED_FRAME | (speed_stopped ? SPEED_STOP | ((uint16_t)DRIVE_STOP << 8) : 0u);
+    }
 #elif defined(PRJ2_TX_DRAW)
     poll_tx_buttons(board_ms, buttons & 1u);
     if (paused || command_pending || test_pattern) {

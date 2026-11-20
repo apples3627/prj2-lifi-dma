@@ -1,0 +1,131 @@
+# 웹 페이지에서 보드 제어하기 (DMA ON/OFF 비교)
+
+웹 시뮬레이터(Little Highway 등)가 PC 대시보드 대신 Uno USB 포트로 명령을 보내 DMA/IRQ 모드를 바꾸고 결과를 비교할 때 지켜야 하는 규칙이다. 펌웨어 쪽 변경 없이 PC 대시보드(`pc/controller.py`)와 같은 경로를 사용한다. 기준 구현은 `pc/protocol.py`의 `encode()`와 `control_payload()`다.
+
+```
+웹 페이지 ──USB 500,000 baud──▶ Uno ──SPI──▶ #3 ──UART──▶ #1, #2
+웹 페이지 ◀──────── ACK / METRICS ────────── #3 ◀── ACK ── #1, #2
+```
+
+- Web Serial로 Uno 포트를 **500,000 baud, 8N1**로 연다. Uno 포트는 한 프로그램만 열 수 있으므로 PC 대시보드를 닫는다.
+- 명령은 한 번에 **하나씩** 보낸다. Uno는 #3에 전달하지 못한 명령을 하나만 보관한다.
+
+## 1. 프레임 형식 (보내는 쪽과 받는 쪽 공통)
+
+| 단계 | 내용 |
+|---|---|
+| header 20B, little-endian `<BBBBHHIIHH` | version=1, type, source, flags, run, epoch, seq, timestamp_us, length, reserved=0 |
+| payload | `length` 바이트 (최대 104) |
+| CRC16 2B, little-endian | CRC-16/CCITT-FALSE (초기값 0xFFFF, 다항식 0x1021, 반사 없음), header+payload 전체 |
+| COBS 인코딩 후 `0x00` 1B | 전체 길이 128B 이하 |
+
+웹 페이지의 기존 `prj2.js` 수신 코드가 이 형식을 이미 해석한다. 보낼 때는 같은 형식을 역순으로 만든다.
+
+## 2. CONTROL 명령 (type 0x40, source 0)
+
+header: `type=0x40`, `source=0`, `flags=0`, `run`, `epoch=target_epoch`, `seq=command_id`, `timestamp=0`, `length=10`.
+
+payload `<IBBBBH` (10B):
+
+| offset | 필드 | 값 |
+|---|---|---|
+| 0 | command_id u32 | 1부터 증가. **0x40000000 미만** (그 이상은 #3 내부 명령이 사용) |
+| 4 | opcode u8 | 아래 표 |
+| 5 | mode u8 | 0=IRQ(DMA OFF), 1=DMA ON. SET_AMC/SET_TEST에서는 0/1 on/off |
+| 6 | rate u8 | 0=Low, 1=Mid, 2=High |
+| 7 | reserved u8 | 0 |
+| 8 | target_epoch u16 | 아래 규칙 |
+
+| opcode | 이름 | epoch |
+|---|---|---|
+| 1 | SET_MODE | +1 |
+| 2 | SET_RATE | +1 |
+| 3 | SET_AMC (자동 속도 조절) | +1 |
+| 4 | CALIBRATE (CPU 기준 측정, 약 6~7초) | +1 |
+| 5 | SET_TEST (PRBS 시험 패턴) | +1 |
+| 6 | DIAGNOSTIC (#2 지터 진단) | +1 |
+| 7 | GET_STATUS | 유지 |
+| 8 | START | 유지 |
+| 9 | STOP | 유지 |
+
+**반드시 지킬 것**
+
+- `mode`는 0~1, `rate`는 0~2여야 한다. 범위를 벗어나면 #3이 명령을 무시한다. 모드와 상관없는 명령(SET_RATE, CALIBRATE 등)에도 **현재 mode/rate 값**을 넣는다.
+- **run**: 페이지를 열 때마다 1~65535 사이 값을 새로 정한다(예: 난수). 보드는 마지막으로 적용한 `(command_id, run)` 쌍과 같은 명령이 오면 다시 적용하지 않고 APPLIED만 돌려준다. 새로고침 후 같은 run과 command_id 1을 다시 쓰면 첫 명령이 실제로 적용되지 않는다.
+- **epoch**: 최근 받은 프레임 header의 epoch(#3 METRICS나 HELLO)를 기억했다가 위 표에서 "+1"인 명령은 그 값+1(65535 다음은 0)을 넣는다. 보드는 이 값을 새 epoch로 그대로 적용한다.
+- 같은 명령을 다시 보낼 때는 **같은 command_id, 같은 바이트**를 그대로 보낸다.
+
+예시 (run=0x1234, epoch=1, command_id=1, rate=Low). `pc/protocol.py`로 생성한 실제 바이트다.
+
+```
+SET_MODE DMA OFF: 03 01 40 01 04 34 12 01 02 01 01 01 01 01 01 01 02 0a 01 01 02 01 01 01 02 01 01 01 02 01 03 27 1b 00
+SET_MODE DMA ON : 03 01 40 01 04 34 12 01 02 01 01 01 01 01 01 01 02 0a 01 01 02 01 01 01 03 01 01 01 02 01 03 76 b1 00
+```
+
+## 3. ACK 처리 (type 0x41, source 3만 사용)
+
+payload `<IBBH`: command_id, state, reason, applied_epoch.
+
+| state | 의미 | 웹 페이지 동작 |
+|---|---|---|
+| 0 PENDING | #3이 받았고 #1/#2 적용을 기다리는 중 | 계속 대기 |
+| 1 APPLIED | #1, #2, #3 모두 적용 완료 | `run`이 내 run이고 `applied_epoch == target_epoch`이면 완료 |
+| 2 FAILED, reason 1 | 다른 명령(#3 자동 속도 조절 등) 진행 중 | 약 1초 뒤 **같은 command_id**로 재전송 |
+| 2 FAILED, reason 2 | #1/#2가 14초 안에 응답하지 않음 | 중단. #1/#2 연결과 HELLO 확인 |
+
+- APPLIED가 4초(CALIBRATE는 20초) 안에 오지 않으면 같은 바이트를 다시 보낸다. 3번까지 시도한다.
+- #1, #2, #3의 HELLO(type 0x01, source 1~3)가 모두 1초 주기로 들어오는 상태에서만 보낸다. 노드 하나가 없으면 FAILED reason 2가 된다.
+- #3 보드의 B1 짧게 누르기와 #3 자동 속도 조절(AMC)도 같은 경로로 명령을 만든다. 이때 ACK의 command_id는 0x80000000 이상이므로 웹 페이지 명령과 구분해 무시한다. 현재 모드는 프레임 header `flags` bit0(1=DMA)로 확인한다.
+
+## 4. DMA ON/OFF 비교 절차
+
+1. **SET_TEST mode=1**: PRBS 시험 패턴 송신. 속도 모드(`TX_ON_INPUT=speed`) #1도 이 동안은 프레임을 쉬지 않고 연속 송신하므로 BER 표본이 충분하다. 시험 중에는 속도 프레임을 보내지 않아 앞차/뒷차 속도 표시는 3.5초 뒤 비게 된다.
+2. **CALIBRATE** 한 번: 각 노드의 idle 기준값을 잰다. 이후 METRICS validity bit4(16)가 켜지면 기준이 안정적이다.
+3. 모드마다 반복: **SET_MODE mode=0 또는 1** → APPLIED 후 1~2초 버림 → 5초 이상 METRICS 수집. 순서 효과를 줄이려면 OFF→ON→ON→OFF처럼 번갈아 한다.
+4. **SET_TEST mode=0**: 속도 제어로 돌아간다. #1은 1초 안에 현재 속도를 다시 보낸다.
+
+### METRICS (type 0x30, 노드마다 1초에 한 쌍)
+
+공통 prefix `<IBBBB>`: window_id, fragment(0/1), total=2, mode(0 IRQ/1 DMA), node. 같은 window_id의 fragment 0과 1을 묶는다. header의 run/epoch가 현재 값과 다르면 버린다.
+
+fragment 0 (payload 68B), offset 8부터 u32 15개:
+
+| offset | 필드 |
+|---|---|
+| 8 | elapsed_cycles |
+| 12 | core_hz (72,000,000) |
+| 16 | idle_loops |
+| 20 | baseline_loops |
+| 24 | baseline_cycles |
+| 28 / 32 / 36 | expected / retrieved / consumed ADC 표본 (#2만 유효) |
+| 40 | half_overwrite |
+| 44 / 48 / 52 / 56 | dma_te / uart_ore / transport_crc / transport_gap |
+| 60 | scope_skipped |
+| 64 | validity_flags: bit0 CPU, bit1 표본 수, bit2 진단, bit3 BER 기준, bit4 기준 안정 |
+
+CPU 사용률(%) = `100 − 100 × (idle_loops × baseline_cycles) / (baseline_loops × elapsed_cycles)`. flags bit0과 bit4가 모두 켜졌을 때만 유효하다.
+
+ADC 표본 손실(#2): acquisition = (expected − retrieved)/expected, consumer = (retrieved − consumed)/retrieved. flags bit1일 때만 유효하다.
+
+fragment 1 (payload 88B), #3(node 3)의 BER 값. epoch 시작부터 누적이다.
+
+| offset | 필드 |
+|---|---|
+| 8 | confirmed_tx u32 |
+| 12 | aligned_frames u32 |
+| 16 | compared_bits u64 |
+| 24 | error_bits u64 |
+| 32 | crc_bad u32 |
+| 36 | missing_frames u32 |
+| 40 | unaligned u32 |
+| 44 | ambient ADC u32 |
+| 48 | snr_mdb i32 |
+| 52 | snr_valid u32 |
+
+BER = error_bits / compared_bits. node 3 fragment 0의 flags bit3이 켜져 있을 때만 유효하다.
+
+## 5. 관련 파일
+
+- 기준 구현: `pc/protocol.py`(프레임), `pc/controller.py`(명령 재시도·ACK 판정), `pc/core.py`(METRICS 계산).
+- 펌웨어: `firmware/stm32/main.c`의 `receive_command`, `command_poll`, `send_metrics`. Uno 검증은 `firmware/uno/main.c`(source 0, type 0x40, length 10만 통과).
+- 전체 규격: [RUNTIME_CONTRACT.md](RUNTIME_CONTRACT.md).

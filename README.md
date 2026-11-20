@@ -11,6 +11,7 @@
 5. [패킷 규격과 구현 변경점](docs/RUNTIME_CONTRACT.md)
 6. [레이저가 켜지지 않을 때: #1 단독 출력 진단](docs/LASER_TROUBLESHOOTING.md)
 7. [STM32 한 대씩 연결해 UART로 센서 진단](docs/STM32_TEMP_TEST.md)
+8. [웹 페이지에서 명령 보내기·DMA ON/OFF 비교](docs/WEB_CONTROL.md)
 
 ## 기능
 
