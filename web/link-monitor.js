@@ -17,7 +17,7 @@
  * payload는 헤더(20 B)와 끝의 CRC16(2 B)을 뺀 프레임 payload를 가리키는 DataView다.
  * 광 링크는 단방향(#1 → #2)이다. 화면은 linkLog.streams['1tx'|'2rx'] (최신이 앞),
  * linkLog.status[2], linkLog.events, linkLog.rearState(뒷차 브레이크 상태)를 그리면 된다.
- * 브레이크는 자동이다(앞차 감속량에 비례해 돌고 약 0.7초 뒤 해제). 명령 인코더는 없다.
+ * 브레이크는 자동이다(앞차 브레이크 페달 % x 90°, 페달을 풀면 2초 유지 후 해제). 명령 인코더는 없다.
  */
 
 export const RX_STATUS = 0x13;
@@ -39,6 +39,29 @@ function bytesOf(view, offset, count) {
   const out = [];
   for (let i = 0; i < count; i++) out.push(view.getUint8(offset + i));
   return out;
+}
+
+/**
+ * 속도 프레임 payload(16 B, TX_REFERENCE의 data / RX_CANDIDATE의 data[19..34]) 해석.
+ * [0..1] 슬라이더 ADC(앞차 브레이크 페달 원시값), [2..3] 속도 %(정수),
+ * [4..5] 브레이크 x10 (0..1000, STOP이면 1000), [6..7] 속도 x10 (0..1000),
+ * [8..9] flags (bit13 속도 프레임, bit14 앞차 STOP, bit15 브레이크/속도 x10 필드 있음),
+ * [10..11] seq, [12..15] ms. km/h = % * 0.8.
+ * bit15가 없으면 brakeX10 = null, speedX10 = speedPct * 10.
+ */
+export function parseSpeedPayload(bytes) {
+  const v = new DataView(bytes.buffer, bytes.byteOffset, 16);
+  const flags = v.getUint16(8, true);
+  const hasBrake = !!(flags & 0x8000);
+  const speedPct = v.getUint16(2, true);
+  return {
+    sliderAdc: v.getUint16(0, true),
+    speedPct,
+    brakeX10: hasBrake ? v.getUint16(4, true) : null,
+    speedX10: hasBrake ? v.getUint16(6, true) : speedPct * 10,
+    frontStop: !!(flags & 0x4000),
+    hasBrake,
+  };
 }
 
 export function parseLinkFrame(type, source, payload) {
@@ -85,33 +108,37 @@ export function parseLinkFrame(type, source, payload) {
       moving: !!(flags & 2),
       frontStop: !!(flags & 4),
       releasing: !!(flags & 8), // 모터가 0°로 돌아가는 중
-      source: ({ 3: 'decel', 4: 'stop', 5: 'selftest' })[payload.getUint8(13)] ?? null, // 0 없음(null), 3 앞차 감속, 4 앞차 정지, 5 전원 자가 점검
+      source: ({ 3: 'brake', 4: 'stop', 5: 'selftest' })[payload.getUint8(13)] ?? null, // 0 없음(null), 3 앞차 브레이크(페달), 4 앞차 정지, 5 전원 자가 점검
       forwardSeq: payload.getUint16(14, true),
     };
   }
   if (type === TX_REFERENCE && source === 1) {
     if (n !== 22 || payload.getUint8(5) !== 16) return null;
+    const bytes = bytesOf(payload, 6, 16);
     return {
       kind: 'tx',
       node: 1,
+      speed: parseSpeedPayload(Uint8Array.from(bytes)),
       seq: payload.getUint32(0, true),
       rate: payload.getUint8(4),
-      bytes: bytesOf(payload, 6, 16),
+      bytes,
     };
   }
   if (type === RX_CANDIDATE && source === 2) {
     if (n !== 36) return null;
     const status = payload.getUint16(16, true);
+    const bytes = bytesOf(payload, 19, 16);
     return {
       kind: 'rx',
       node: 2,
+      speed: parseSpeedPayload(Uint8Array.from(bytes)),
       seq: payload.getUint32(4, true),
       status,
       crcOk: !!(status & 4),
       headerOk: !!(status & 1),
       inverted: !!(status & 8),
       prbs: !!(status & 16),
-      bytes: bytesOf(payload, 19, 16),
+      bytes,
     };
   }
   return null;

@@ -116,25 +116,58 @@ static void credit(unsigned link, uint8_t type, uint32_t seq) {
 
 #if NODE == 1
 /* #1 front car: KY-008 laser on D12/PA6 (forward data), slide potentiometer
- * on A0/PA0 (speed), B1 = STOP. One-way link: #1 only transmits. */
+ * on A0/PA0 (brake pedal), B1 = emergency STOP. One-way link. */
 static uint8_t tx_packet[35], tx_payload[16];
 static uint32_t optical_seq;
 static bool was_emitting;
-/* Slide potentiometer (ELB030638, 0..5 V) sets the car speed 0..100 %. Its
- * output reaches PA0 through 10k/15k (5 V -> ~3.0 V, ADC ~3720), the wiring
- * the Little Highway web simulator assumes. A frame is sent when the speed
- * changes, repeated 300 ms later, then every 1 s as a keep-alive so receivers
- * that time out (the simulator drops data after 3.5 s) keep the speed.
- * Payload: [0..1] filtered slider ADC (0 while STOP), [2..3] speed %,
- * [4..7] 0, [8..9] flags SPEED_FRAME/SPEED_STOP (+ message code 5 while
- * stopped), [10..11] seq, [12..15] ms. */
-enum { SPEED_FRAME = 1u << 13, SPEED_STOP = 1u << 14, DRIVE_STOP = 5 };
-enum { SLIDER_LOW = 60u, SLIDER_SPAN = 3640u, SLIDER_HYSTERESIS = 12u };
-enum { SPEED_REPEAT_MS = 300u, SPEED_KEEPALIVE_MS = 1000u };
+/* The front car cruises at 100 % (= 80 km/h on the web). The slide pot
+ * (ELB030638, 0..5 V through 10k/15k to PA0) is its brake pedal 0..100 %:
+ * while pressed the car slows at pedal x FRONT_DECEL (%/s, default 50 =
+ * 80 -> 0 km/h in 2 s at full pedal); below 2 % it is released and the car
+ * speeds back up at FRONT_ACCEL (%/s, default 12) to cruise. B1 latches an
+ * emergency STOP (full brake) until the pedal moves by 3 %.
+ * A frame is sent when the speed %, the pedal % or STOP changes, repeated
+ * 300 ms later, then every 1 s as a keep-alive.
+ * Payload: [0..1] filtered slider ADC, [2..3] speed % (0..100), [4..5]
+ * brake x10 (0..1000, 1000 while STOP), [6..7] speed x10 (0..1000),
+ * [8..9] flags SPEED_FRAME | BRAKE_FIELDS (+ SPEED_STOP and message code 5
+ * while stopped), [10..11] seq, [12..15] ms. */
+#ifndef FRONT_DECEL
+#define FRONT_DECEL 50
+#endif
+#ifndef FRONT_ACCEL
+#define FRONT_ACCEL 12
+#endif
+enum { SPEED_FRAME = 1u << 13, SPEED_STOP = 1u << 14, BRAKE_FIELDS = 1u << 15, DRIVE_STOP = 5 };
+enum { SLIDER_LOW = 60u, SLIDER_SPAN = 3640u, SLIDER_HYSTERESIS = 12u, PEDAL_DEADBAND = 2u };
+enum { SPEED_REPEAT_MS = 300u, SPEED_KEEPALIVE_MS = 1000u, DRIVE_FULL = 1000000u };
 static uint32_t slider_q4; /* IIR-filtered slider ADC, Q4 */
 static bool slider_ready, speed_stopped, speed_repeat, sent_stopped;
-static uint8_t speed = 0xff, sent_speed = 0xff, stop_speed;
+static uint8_t speed = 0xff, stop_speed; /* "speed" = pedal position 0..100 % */
+static uint8_t sent_pedal = 0xff, sent_drive_pct = 0xff;
 static uint32_t speed_sent_at;
+static uint32_t drive_u = DRIVE_FULL; /* vehicle speed, 1e-4 % (cruise at boot) */
+static uint32_t drive_at;
+static uint16_t brake_x10(void) {
+    if (speed_stopped)
+        return 1000u;
+    return speed >= PEDAL_DEADBAND && speed <= 100u ? (uint16_t)(speed * 10u) : 0u;
+}
+/* Integrate the vehicle speed from the pedal (called every loop). */
+static void drive_update(void) {
+    uint32_t now = board_ms, dt = now - drive_at;
+    drive_at = now;
+    if (!dt || dt > 100u)
+        return; /* first call or a long stall: skip the step */
+    uint32_t brake = brake_x10();
+    if (brake) {
+        uint32_t dec = brake * FRONT_DECEL * dt / 100u; /* 1e-4 % */
+        drive_u = dec >= drive_u ? 0u : drive_u - dec;
+    } else {
+        uint32_t inc = FRONT_ACCEL * 10u * dt;
+        drive_u = drive_u + inc >= DRIVE_FULL ? DRIVE_FULL : drive_u + inc;
+    }
+}
 
 static uint16_t slider_raw(void) { return (uint16_t)(slider_q4 >> 4); }
 static uint16_t speed_centre(unsigned percent) {
@@ -202,13 +235,14 @@ static void tx_poll(void) {
         optical_seq++;
     }
     poll_stop_button();
+    drive_update(); /* every loop, also while the laser is busy */
     if (paused || command_pending) {
         stop_pressed = false;
         return;
     }
     if (optical_busy())
         return;
-    uint16_t field0 = 0, field1 = 0, flags = 0;
+    uint16_t field0 = 0, field1 = 0, field2 = 0, field3 = 0, flags = 0;
     if (test_pattern) {
         /* SET_TEST: PRBS frames back to back, so a DMA/IRQ comparison gets
          * enough bits for BER. */
@@ -222,25 +256,32 @@ static void tx_poll(void) {
         } else if (speed_stopped && (speed > stop_speed + 2u || speed + 2u < stop_speed))
             speed_stopped = false; /* moving the slider by 3 % or more resumes */
         stop_pressed = false;
-        bool changed = speed != sent_speed || speed_stopped != sent_stopped;
+        uint8_t pedal = (uint8_t)(brake_x10() / 10u);
+        uint8_t drive_pct = (uint8_t)((drive_u + 5000u) / 10000u);
+        bool changed = pedal != sent_pedal || drive_pct != sent_drive_pct ||
+                       speed_stopped != sent_stopped;
         uint32_t wait = speed_repeat ? SPEED_REPEAT_MS : SPEED_KEEPALIVE_MS;
         if (!changed && board_ms - speed_sent_at < wait)
             return;
         speed_repeat = changed; /* quick confirmation after a change, then keep-alive */
         speed_sent_at = board_ms;
-        sent_speed = speed;
+        sent_pedal = pedal;
+        sent_drive_pct = drive_pct;
         sent_stopped = speed_stopped;
-        field0 = speed_stopped ? 0u : slider_raw();
-        field1 = speed_stopped ? 0u : speed;
-        flags = SPEED_FRAME | (speed_stopped ? SPEED_STOP | ((uint16_t)DRIVE_STOP << 8) : 0u);
+        field0 = slider_raw();
+        field1 = drive_pct;
+        field2 = brake_x10();
+        field3 = (uint16_t)(drive_u / 1000u);
+        flags = SPEED_FRAME | BRAKE_FIELDS |
+                (speed_stopped ? SPEED_STOP | ((uint16_t)DRIVE_STOP << 8) : 0u);
     }
     if (test_pattern)
         p2_prbs_payload(tx_payload, optical_seq);
     else {
         p2_put16(tx_payload, field0);
         p2_put16(tx_payload + 2, field1);
-        p2_put16(tx_payload + 4, 0);
-        p2_put16(tx_payload + 6, 0);
+        p2_put16(tx_payload + 4, field2);
+        p2_put16(tx_payload + 6, field3);
         p2_put16(tx_payload + 8, flags);
         p2_put16(tx_payload + 10, (uint16_t)optical_seq);
         p2_put32(tx_payload + 12, board_ms);
@@ -361,14 +402,14 @@ static void rx_report_poll(void) {
 }
 
 /* ---- Rear-car brake: SBD-KH56KM2-901 with built-in driver ----
- * The stepper shows how hard the rear car brakes: when the front car's
- * speed (received over light) drops, the motor turns, and the faster the
- * drop, the further it turns. Angle = deceleration / BRAKE_FULL_DECEL x 90
- * deg (default 100 %/s -> 90 deg, i.e. full speed to 0 in one second), the
- * peak is held while the front keeps slowing and for BRAKE_HOLD_MS (2 s)
- * after the last drop, then released back to 0 deg. Front STOP -> 90 deg
- * until STOP clears. Lost link (3.5 s) -> released. The rear car's speed is
- * the front speed it receives; the motor only expresses the braking.
+ * The stepper shows the rear car's brake strength, which follows the front
+ * car's brake pedal received over light: angle = front brake % x 90 deg
+ * (front STOP = 100 %). A higher value moves the motor at once; when the
+ * pedal is eased the peak is held for BRAKE_HOLD_MS (2 s) and the motor
+ * then follows it back toward 0 deg. Lost link (3.5 s) -> released. The rear
+ * car's speed is the front speed it receives. Frames from older #1 firmware
+ * without the brake field fall back to the speed drop rate
+ * (BRAKE_FULL_DECEL %/s = 90 deg).
  * Module inputs (opto, COM): STP = D7/PA8, DIR = D6/PB10, EN = D5/PB4, all
  * 5 V tolerant. COM -> +5 V: open-drain, pulled low = active (default);
  * BRAKE_COM_GND=1: push-pull, active high. 90 deg = BRAKE_PULSES_90 pulses
@@ -401,7 +442,9 @@ static void rx_report_poll(void) {
 #define BRAKE_HOLD_MS 2000 /* keep the brake this long after the last drop */
 #endif
 enum { BRAKE_STEPS = BRAKE_PULSES_90, BRAKE_TRAVEL_MS = 400u, BRAKE_RELEASE_MS = BRAKE_HOLD_MS };
+/* 3 = front brake pedal (or, from old #1 firmware, its speed drop). */
 enum { BRAKE_SRC_NONE = 0, BRAKE_SRC_DECEL = 3, BRAKE_SRC_STOP = 4, BRAKE_SRC_SELFTEST = 5 };
+static int32_t brake_cmd; /* latest requested steps from the front brake */
 /* Power-up self-test: checks the module wiring without an optical link. */
 enum { SELFTEST_WAIT = 0, SELFTEST_UP, SELFTEST_DOWN, SELFTEST_DONE };
 static uint8_t brake_selftest = BRAKE_SELFTEST ? SELFTEST_WAIT : SELFTEST_DONE;
@@ -431,22 +474,35 @@ static void brake_set_target(int32_t steps, uint8_t source) {
     brake_report_due = true;
 }
 static uint16_t brake_angle_x10(int32_t steps) { return (uint16_t)(steps * 900 / BRAKE_STEPS); }
-/* A new speed frame arrived: compare it with the previous one. */
-static void brake_on_speed(uint16_t speed_x10) {
+/* Peak-hold toward a requested angle: up at once, down after the hold. */
+static void brake_request(int32_t steps, uint8_t source) {
+    brake_cmd = steps;
+    if (brake_selftest != SELFTEST_DONE)
+        return;
+    if (steps >= brake_target) {
+        if (steps != brake_target || (steps && brake_source != source))
+            brake_set_target(steps, source);
+        if (steps)
+            brake_decel_at = board_ms; /* restart the hold */
+    }
+}
+/* A new speed frame arrived. brake_x10 = front pedal 0..1000, or 0xFFFF
+ * when the frame has no brake field (older #1): use the speed drop rate. */
+static void brake_on_speed(uint16_t speed_x10, uint16_t brake_x10_in) {
     uint32_t now = board_ms;
     bool had = forward_speed_x10 != 0xffffu && now - forward_speed_at < RX_LINK_MS;
-    if (had && speed_x10 < forward_speed_x10) {
+    if (brake_x10_in != 0xffffu) {
+        uint32_t b = brake_x10_in > 1000u ? 1000u : brake_x10_in;
+        brake_request((int32_t)((b * BRAKE_STEPS + 500u) / 1000u), BRAKE_SRC_DECEL);
+    } else if (had && speed_x10 < forward_speed_x10) {
         uint32_t dt = now - forward_speed_at;
         if (dt < 50u)
             dt = 50u;
         uint32_t rate = (uint32_t)(forward_speed_x10 - speed_x10) * 1000u / dt; /* 0.1 %/s */
         int32_t steps = (int32_t)((rate * BRAKE_STEPS + BRAKE_FULL_DECEL * 5u) / (BRAKE_FULL_DECEL * 10u));
-        if (steps < 1)
-            steps = 1; /* any drop shows at least one step */
-        if (steps > brake_target && brake_selftest == SELFTEST_DONE)
-            brake_set_target(steps, BRAKE_SRC_DECEL); /* hold the peak */
-        brake_decel_at = now;
-    }
+        brake_request(steps < 1 ? 1 : steps, BRAKE_SRC_DECEL);
+    } else if (brake_x10_in == 0xffffu)
+        brake_cmd = 0;
     forward_speed_x10 = speed_x10;
     forward_speed_at = now;
 }
@@ -502,8 +558,11 @@ static void brake_poll(void) {
     } else if (link && forward_stop) {
         if (brake_target != (int32_t)BRAKE_STEPS || brake_source != BRAKE_SRC_STOP)
             brake_set_target(BRAKE_STEPS, BRAKE_SRC_STOP);
-    } else if (brake_target && (!link || board_ms - brake_decel_at >= BRAKE_RELEASE_MS))
-        brake_set_target(0, BRAKE_SRC_NONE); /* deceleration over: release */
+    } else if (!link) {
+        if (brake_target)
+            brake_set_target(0, BRAKE_SRC_NONE); /* lost link: release */
+    } else if (brake_target > brake_cmd && board_ms - brake_decel_at >= BRAKE_RELEASE_MS)
+        brake_set_target(brake_cmd, BRAKE_SRC_DECEL); /* hold over: follow the pedal down */
     uint32_t now = DWT->CYCCNT;
     uint32_t travel_ms = BRAKE_SELFTEST >= 2 ? 2000u : BRAKE_TRAVEL_MS;
     uint32_t interval = travel_ms * 72000u / BRAKE_STEPS;
@@ -562,7 +621,13 @@ static void demodulated(const uint8_t *body, uint32_t start, uint8_t spc, bool i
         if (!(body[1] & 2u) && (flags & (1u << 13))) {
             uint16_t pct = p2_u16(body + 12 + 2);
             forward_stop = (flags & (1u << 14)) != 0;
-            brake_on_speed((uint16_t)((forward_stop ? 0u : (pct > 100u ? 100u : pct)) * 10u));
+            if (flags & (1u << 15)) {
+                /* bit15: [4..5] brake x10, [6..7] speed x10 */
+                uint16_t sx10 = p2_u16(body + 12 + 6);
+                brake_on_speed(sx10 > 1000u ? 1000u : sx10, p2_u16(body + 12 + 4));
+            } else
+                brake_on_speed((uint16_t)((forward_stop ? 0u : (pct > 100u ? 100u : pct)) * 10u),
+                               0xffffu);
         }
     }
 }
@@ -752,6 +817,7 @@ static void reset_epoch(void) {
     was_emitting = false;
     optical_seq = 0;
     stop_pressed = false;
+    sent_pedal = sent_drive_pct = 0xff;
 #elif NODE == 2
     p2_demod_init(&demod, rate_id);
     rx_reset();

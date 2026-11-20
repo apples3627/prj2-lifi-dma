@@ -134,7 +134,7 @@ BER = error_bits / compared_bits. node 3 fragment 0의 flags bit3이 켜져 있�
 
 ## SET_BRAKE
 
-제거됨. 뒷차 브레이크는 앞차 감속에 따라 #2가 자동으로 표현하며 opcode 11은 없다(#3은 중계하지 않고 #2는 무시한다).
+제거됨. 뒷차 브레이크는 앞차 브레이크 페달 값에 따라 #2가 자동으로 표현하며 opcode 11은 없다(#3은 중계하지 않고 #2는 무시한다).
 
 ## REAR_STATE (type 0x14, source 2, 16 B)
 
@@ -148,7 +148,7 @@ BER = error_bits / compared_bits. node 3 fragment 0의 flags bit3이 켜져 있�
 | 8 | brake_target_x10 u16 (모터가 향하는 각도) |
 | 10 | rear_speed_x10 u16 (0.1 %, = front_speed_x10; 0xFFFF = 없음) |
 | 12 | flags u8: bit0 정방향 링크 OK(3.5초 안에 정상 프레임), bit1 모터 움직임, bit2 앞차 STOP, bit3 해제 중(모터가 0°로 돌아가는 중) |
-| 13 | brake_source u8: 0 없음, 3 앞차 감속, 4 앞차 정지, 5 전원 자가 점검 (1, 2는 쓰지 않음) |
+| 13 | brake_source u8: 0 없음, 3 앞차 브레이크(페달), 4 앞차 정지, 5 전원 자가 점검 (1, 2는 쓰지 않음) |
 | 14 | 마지막 정방향 광 seq 하위 16 bit u16 |
 
 km/h = % × 0.8 (0~100 % ↔ 0~80 km/h). 기준 구현은 `pc/protocol.py`의 `parse_rear_state`다.
@@ -203,7 +203,23 @@ PC 대시보드의 "송수신 데이터" 탭(`pc/link_tab.py`)과 웹 모듈 `we
 | #2 수신 | RX_CANDIDATE source 2 | 정방향 수신. bit0 헤더 OK, bit2 CRC OK, bit3 반전, bit4 PRBS. CRC 실패 프레임도 bit2 = 0으로 보고된다 |
 
 - 이벤트 목록: 노드의 `code`가 바뀔 때마다 시간·노드·코드·문구를 남긴다.
-- 뒷차 브레이크 상태(REAR_STATE)는 한 줄로 각도·출처(앞차 감속/앞차 정지)·해제 중·뒷차 속도(= 앞차 속도)를 보여준다.
+- 뒷차 브레이크 상태(REAR_STATE)는 한 줄로 각도·출처(앞차 브레이크/앞차 정지)·해제 중·뒷차 속도(= 앞차 속도)를 보여준다. 각도 = 앞차 브레이크 % × 90°, 페달을 풀면 2초 유지 후 내려간다.
+
+### 속도 프레임 payload (16 B)
+
+TX_REFERENCE source 1의 data[16]와 RX_CANDIDATE source 2의 payload(data[19..34])는 같은 레이아웃이다(little-endian). #1 앞차는 기본 100 % = 80 km/h로 주행하고, 슬라이더는 앞차 브레이크 페달이다. km/h = % × 0.8.
+
+| offset | 필드 |
+|---|---|
+| 0 | 슬라이더 ADC u16 (브레이크 페달 원시값; STOP이면 0) |
+| 2 | 속도 % u16 (0..100 정수) |
+| 4 | 브레이크 x10 u16 (0..1000 = 0.1 %; STOP이면 1000) — bit15가 켜졌을 때만 유효 |
+| 6 | 속도 x10 u16 (0..1000 = 0.1 %) — bit15가 켜졌을 때만 유효 |
+| 8 | flags u16: bit13 속도 프레임, bit14 앞차 STOP(+ 코드 5가 bit8..10), **bit15 = 브레이크/속도 x10 필드 있음** |
+| 10 | seq u16 |
+| 12 | ms u32 |
+
+앞차 속도는 슬라이더 ADC로 계산하지 말고 속도 x10(/10 % × 0.8 km/h)을 쓴다. bit15가 없는 옛 펌웨어면 속도 %를 쓰고 브레이크 값은 없다. 프레임은 속도 %·페달 %·STOP이 바뀔 때, 300 ms 반복, 1초 keep-alive로 나가며 제동·가속 중에는 연속(Low에서 초당 약 3.5개)이다. `web/link-monitor.js`의 `parseSpeedPayload(bytes)`가 `{ sliderAdc, speedPct, brakeX10, speedX10, frontStop, hasBrake }`를 돌려주고(bit15 없으면 `brakeX10 = null`, `speedX10 = speedPct * 10`), `tx`/`rx` 항목의 `speed` 속성에도 들어 있다. REAR_STATE source는 `'brake'`(3), `'stop'`(4), `'selftest'`(5)로 매핑된다.
 
 웹에서는 `web/link-monitor.js`를 사이트의 `prj2.js` 옆에서 import한다. 사이트의 `createUnoReader`가 `decodeFrame`에 성공한 뒤 (기존처럼 `raw[3] & 4` invalid 플래그 프레임을 먼저 버리고) `parseLinkFrame(raw[1], raw[2], payload)`를 호출해 결과를 `createLinkLog().push(entry, performance.now())`에 넣는다. `payload`는 헤더 20 byte와 끝 CRC16 2 byte를 뺀 `DataView`다. 화면은 `log.streams['1tx'|'2rx']`(최신 먼저), `log.status[2]`(최근 RX_STATUS), `log.events`, `log.rearState`(최근 REAR_STATE)를 그리면 된다. 자세한 호출 예는 파일 맨 위 주석에 있다.
 

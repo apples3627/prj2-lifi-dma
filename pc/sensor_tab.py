@@ -18,7 +18,7 @@ class SensorTab(QtWidgets.QWidget):
         self.message = QtWidgets.QLabel("메시지 수신 대기")
         self.message.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
         self.message.setStyleSheet("font-size: 38px; font-weight: bold")
-        self.message_info = QtWidgets.QLabel("슬라이더로 속도 조절")
+        self.message_info = QtWidgets.QLabel("기본 80 km/h 주행 · 슬라이더 = 브레이크 · B1 비상정지")
         self.message_info.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
         message_box.addWidget(self.message)
         message_box.addWidget(self.message_info)
@@ -26,7 +26,7 @@ class SensorTab(QtWidgets.QWidget):
         for index, (key, title) in enumerate(
             (
                 ("light", "#3 조도 센서"),
-                ("slider", "#1 슬라이드 가변저항"),
+                ("slider", "#1 앞차 (브레이크 페달 = 슬라이드 가변저항)"),
                 ("flame", "#2 BPW34 수광부 · MCP6022 TIA"),
                 ("emitter", "#1 광원 · D12 / PA6"),
                 ("rear", "#2 뒷차 브레이크 (스텝모터, 자동)"),
@@ -64,8 +64,10 @@ class SensorTab(QtWidgets.QWidget):
         if speed is not None and (
             state.received_message is None or speed[4] >= state.received_message[2]
         ):
-            percent, _, stop, seq, received = speed
-            self.message.setText("정지" if stop else f"속도 {percent}%")
+            percent, _, stop, seq, received, speed10, _brake = speed
+            self.message.setText(
+                "정지" if stop else f"속도 {speed10 * 0.08:.1f} km/h"
+            )
             self.message_info.setText(
                 f"마지막 수신 · 프레임 {seq} · CRC OK · {max(0, now - received):.1f}초 전"
             )
@@ -85,9 +87,15 @@ class SensorTab(QtWidgets.QWidget):
             self.values["light"].setText("#3 조도 데이터 대기")
 
         if speed is not None:
-            percent, raw, stop, _, seen = speed
+            _, raw, stop, _, seen, speed10, brake10 = speed
+            if brake10 is None:
+                brake_text = "브레이크 페달 -"
+            else:
+                brake_text = f"브레이크 페달 {brake10 / 10:.1f}%"
             self.values["slider"].setText(
-                f"속도 {percent}% · 슬라이더 ADC {raw} / 4095\n"
+                f"속도 {speed10 * 0.08:.1f} km/h · {brake_text}"
+                + (" · STOP" if stop else "")
+                + f"\n슬라이더 ADC {raw} / 4095 · "
                 + f"광 복조 CRC OK · {self.age_label(now, seen)}"
             )
         if state.payload and state.payload["status"] & 16:
@@ -141,7 +149,7 @@ class SensorTab(QtWidgets.QWidget):
                 extra.append("앞차 정지")
             if not rs["link_ok"]:
                 extra.append("광 링크 끊김")
-            source = {0: "없음", 3: "앞차 감속", 4: "앞차 정지", 5: "전원 자가 점검"}.get(rs["source"], str(rs["source"]))
+            source = {0: "없음", 3: "앞차 브레이크", 4: "앞차 정지", 5: "전원 자가 점검"}.get(rs["source"], str(rs["source"]))
             self.values["rear"].setText(
                 f"앞차 속도 {pct(front)} · 뒷차 속도 {pct(rear)} ({kmh})\n"
                 f"브레이크 {rs['brake_angle_x10'] / 10:.1f}° / 목표 "

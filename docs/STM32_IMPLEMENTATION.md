@@ -17,7 +17,7 @@ Flash2WS, HCLK72MHz, APB1=36MHz/APB2=72MHz, ADC12MHz. HSE/PLL/ADC calibration은
 
 | 채널 | #1 | #2 | #3 |
 |---|---|---|---|
-| 1 | ADC1 슬라이더 (단일 채널, 1 kS/s) | ADC1 waveform | ADC1 LDR |
+| 1 | ADC1 슬라이더(브레이크 페달, 단일 채널, 1 kS/s) | ADC1 waveform | ADC1 LDR |
 | 2 | — | — | SPI1_RX |
 | 3 | TIM3_UP→TIM3_CCR1 | — | **TIM3_UP→SPI1_DR** |
 | 4 | USART1_TX | USART1_TX | USART1_TX |
@@ -37,9 +37,10 @@ RX_STATUS(0x13, 44 byte)는 이제 #2만 1초마다, 그리고 상태 코드가 
 
 - 빌드 옵션(환경 변수, `sh scripts/flash_stm32.sh 2`로 전달, 바꾸면 강제로 다시 빌드): `BRAKE_PULSES_90`(기본 50, 90° 행정의 펄스 수; 50 = full step 1.8°/펄스, 마이크로스텝 1/2, 1/4, 1/8이면 100, 200, 400), `BRAKE_DIR_INVERT=1`(반대로 돌 때), `BRAKE_COM_GND=1`, `BRAKE_EN_FREE=1`, `BRAKE_HOLD_MS`(기본 2000), `BRAKE_SELFTEST`(1/0/2), `BRAKE_PULSE_US`(기본 50). 예: `BRAKE_PULSES_90=400 sh scripts/flash_stm32.sh 2`.
 - 행정: 0~90° = 0~`BRAKE_PULSES_90` 펄스. 해상도는 90° / `BRAKE_PULSES_90`이다(기본 1.8° = 뒷차 속도 2 %/펄스, 1/8 마이크로스텝이면 0.225° 약 0.25 %).
-- 자동 제동 표현: 브레이크는 조작하지 않는다. 광으로 받은 앞차 속도가 떨어지면 스텝모터가 돌고 감속이 빠를수록 더 돈다. 감속 = (이전 속도 − 새 속도) / 두 속도 프레임(#2 도착 시각) 사이 시간(최소 50 ms). 각도 = 감속 / `BRAKE_FULL_DECEL` × 90°, 0~90°로 제한하고 속도가 떨어졌다면 최소 1펄스. `BRAKE_FULL_DECEL` 기본 100 %/s(전속에서 1초 안에 0이면 90°). 예: `BRAKE_FULL_DECEL=50 sh scripts/flash_stm32.sh 2`는 더 민감하다(50 %/s로 90°).
-- 최대 각도는 앞차가 계속 느려지는 동안 유지하고, 마지막 감속 뒤 `BRAKE_HOLD_MS`(기본 2000 ms) 동안 유지한 뒤 0°로 푼다. 앞차가 다시 빨라져도 일찍 풀지 않는다. 앞차 STOP(앞차 B1)이면 해제될 때까지 90°. 정방향 링크가 3.5초 끊기면 푼다. 모터는 90°를 약 0.4초에 움직인다.
-- 뒷차 속도 = 광으로 받은 앞차 속도(추가 감속 없음). 모터는 제동만 표현한다. REAR_STATE의 rear_speed_x10 = front_speed_x10.
+- #1 앞차: 전원을 켜면 100 % = 80 km/h로 주행한다. 슬라이더는 브레이크 페달 0~100 %이며 누르는 동안 속도가 페달 × `FRONT_DECEL`(기본 50 %/s)로 줄고, 2 % 미만이면 `FRONT_ACCEL`(기본 12 %/s)로 100 %까지 오른다. B1 = 비상정지(브레이크 100 %, 페달을 3 % 움직이면 해제). `FRONT_DECEL`/`FRONT_ACCEL`은 main.c의 컴파일 상수이며 Makefile/환경 변수로 전달되지 않는다. 속도 프레임 payload(16 B): [0..1] 슬라이더 ADC, [2..3] 속도 %, [4..5] 브레이크 x10(STOP이면 1000), [6..7] 속도 x10, [8..9] flags(bit13 속도, bit14 STOP + 코드 5, bit15 브레이크/속도 x10 필드 있음), [10..11] seq, [12..15] ms. 속도 %·페달 %·STOP이 바뀔 때, 300 ms 반복, 1 s keep-alive로 보내며 제동·가속 중에는 연속 송신한다(Low에서 초당 약 3.5개).
+- 자동 제동 표현(#2): 브레이크는 조작하지 않는다. 각도 = 앞차 브레이크 % × 90°(STOP = 90°). 값이 커지면 즉시 움직이고 페달을 풀면 최대값을 2초 유지한 뒤 페달을 따라 내려간다. flags bit15가 없는 옛 #1 펌웨어는 속도 하락률 방식(`BRAKE_FULL_DECEL`, 기본 100 %/s = 90°)으로 대체한다.
+- 페달을 풀면 최대 각도를 `BRAKE_HOLD_MS`(기본 2000 ms) 유지한 뒤 페달을 따라 내려간다. 앞차 STOP(앞차 B1)이면 해제될 때까지 90°. 정방향 링크가 3.5초 끊기면 0°. 모터는 90°를 약 0.4초에 움직인다.
+- 뒷차 속도 = 광으로 받은 앞차 속도(추가 감속 없음). 모터는 앞차 브레이크만 표현한다. REAR_STATE의 rear_speed_x10 = front_speed_x10, brake_source 3 = 앞차 브레이크(페달).
 - REAR_STATE(0x14, 16 byte)를 #2가 모터 이동 중(또는 방금 바뀐 뒤) 100 ms마다, 그 외에는 1초마다 보내며 #3이 그대로 전달한다. 레이아웃은 [WEB_CONTROL.md](WEB_CONTROL.md) 참조.
 
 #3↔#1은 USART3(PB10/PB11)을 사용한다. DMA1 채널 2/3을 SPI 경로에 할당하므로 #3의 USART3은 DMA ON/OFF 두 모드에서 인터럽트로 처리한다. 두 모드 비교에서 이 링크의 처리 방식은 동일하다.

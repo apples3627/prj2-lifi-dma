@@ -6,7 +6,7 @@
 
 # 요청: Little Highway 사이트를 "단방향 광 링크 + 뒷차 브레이크" 하드웨어에 맞게 수정
 
-> 이전 프롬프트의 브레이크 슬라이더·SET_BRAKE는 취소한다. 브레이크는 앞차 감속에 따라 #2가 자동으로 표현하며 웹에서 조작하지 않는다(표시 전용).
+> 이전 프롬프트의 브레이크 슬라이더·SET_BRAKE는 취소한다. 브레이크는 앞차 브레이크 페달(슬라이더) 값에 따라 #2가 자동으로 표현하며 웹에서 조작하지 않는다(표시 전용).
 
 PRJ2 하드웨어(STM32 Li-Fi 자동차)가 바뀌었다. 기존 사이트(Web Serial로 Uno 포트를 500,000 baud, 8N1로 연다, 프레임은 COBS + CRC16-CCITT-FALSE, 헤더 `<BBBBHHIIHH>`)는 그대로 쓰고, 아래를 바꿔 달라. 첨부한 `link-monitor.js`는 ES module이며 프레임 해석이 이미 들어 있다(브레이크 명령 인코더는 없다). 이 파일을 `prj2.js` 옆에 두고 import해서 쓴다.
 
@@ -20,7 +20,7 @@ PRJ2 하드웨어(STM32 Li-Fi 자동차)가 바뀌었다. 기존 사이트(Web S
 
 ## 2. 뒷차 속도는 REAR_STATE에서 가져오기
 
-- 앞차 속도: **지금처럼** source 1 TX_REFERENCE에서 가져온다(변경 없음). 0~100 % → 0~80 km/h (km/h = % × 0.8).
+- 앞차 속도: source 1 TX_REFERENCE payload의 속도 x10([6..7], /10 % × 0.8 = km/h; bit15 없으면 [2..3] %). 슬라이더 ADC로 계산하지 않는다(슬라이더는 앞차 브레이크 페달, 앞차는 기본 80 km/h 주행). 자세한 변경은 [WEB_UPDATE_PROMPT_PEDAL.md](WEB_UPDATE_PROMPT_PEDAL.md).
 - 뒷차 속도: 새 프레임 **REAR_STATE(type 0x14, source 2, payload 16 B)** 의 `rear_speed_x10 / 10` (%) × 0.8 = km/h. 이 값은 **앞차 속도와 같다**(`rear_speed_x10 == front_speed_x10`, 브레이크에 의한 추가 감속 없음; 모터는 제동을 표현만 한다). 값이 `null`(0xFFFF, 아직 없음)이거나 REAR_STATE가 3.5초 넘게 안 오면 기존 방식(source 2 RX_CANDIDATE에서 CRC를 통과한 속도 프레임으로 뒷차 속도 계산)으로 대체한다.
 - 앞차가 STOP이면 `front_speed_x10`은 0이고 flags bit2가 켜진다. 기존 STOP 표시 규칙은 그대로다.
 
@@ -34,38 +34,38 @@ PRJ2 하드웨어(STM32 Li-Fi 자동차)가 바뀌었다. 기존 사이트(Web S
 | 8 | brake_target_x10 u16 | 모터가 향하는 목표 각도 0.1° (0..900) |
 | 10 | rear_speed_x10 u16 | 뒷차 속도 0.1 % = front_speed_x10. 0xFFFF = 없음 |
 | 12 | flags u8 | bit0 정방향 링크 OK(3.5초 안에 정상 프레임), bit1 모터 움직임, bit2 앞차 STOP, bit3 해제 중(모터가 0°로 돌아가는 중) |
-| 13 | brake_source u8 | 0 없음, 3 앞차 감속, 4 앞차 정지, 5 전원 자가 점검 (1, 2는 쓰지 않음) |
+| 13 | brake_source u8 | 0 없음, 3 앞차 브레이크(페달), 4 앞차 정지, 5 전원 자가 점검 (1, 2는 쓰지 않음) |
 | 14 | forward_seq u16 | 마지막 정방향 광 프레임 seq의 하위 16 bit |
 
 모터가 움직이는 동안 100 ms마다, 그렇지 않으면 1초마다 온다. `link-monitor.js`의 `parseLinkFrame(type, source, payload)`가 `0x14`를 이미 해석해 다음 객체를 돌려준다(0xFFFF는 `null`):
 
 ```js
 { kind: 'rearState', frontSpeedX10, brakeAngleX10, brakeTargetX10, rearSpeedX10,
-  linkOk, moving, frontStop, releasing, source /* null | 'decel' | 'stop' */, forwardSeq }
+  linkOk, moving, frontStop, releasing, source /* null | 'brake' | 'stop' | 'selftest' */, forwardSeq }
 ```
 
 ## 3. 브레이크 패널 (표시 전용)
 
-브레이크는 조작하지 않는다. **슬라이더·"브레이크 해제" 버튼·SET_BRAKE 명령은 만들지 않는다(없다).** 앞차 속도가 떨어지면 #2 모터가 자동으로 돌고(감속이 빠를수록 더 큰 각도, 최대 90°), 앞차가 계속 느려지는 동안과 마지막 감속 뒤 2초 동안 최대 각도를 유지한 뒤 0°로 풀리며(앞차가 다시 빨라져도 일찍 풀리지 않는다), 앞차 STOP이면 90°를 유지한다. 뒷차 상태 패널(데이터 출처는 `linkLog.rearState`)은 다음을 보여준다.
+브레이크는 조작하지 않는다. **슬라이더·"브레이크 해제" 버튼·SET_BRAKE 명령은 만들지 않는다(없다).** #2 모터가 앞차 브레이크 페달 값 × 90°로 자동으로 돌고(앞차 STOP이면 90°), 값이 커지면 즉시 따라가며 페달을 풀면 최대값을 2초 유지한 뒤 페달을 따라 내려간다. 뒷차 상태 패널(데이터 출처는 `linkLog.rearState`)은 다음을 보여준다.
 
 - **각도 게이지**: 0~90° 반원/막대 게이지. 값 = `brakeAngleX10 / 10`. 옆에 숫자(예: `45.0°`).
 - **목표 각도**: 게이지에 목표 눈금 또는 숫자로 `brakeTargetX10 / 10`°. `moving`이면 이동 중 표시.
-- **출처**: `source` `'decel'` → "앞차 감속", `'stop'` → "앞차 정지", `null` → 표시 안 함/"없음". `releasing`이면 "해제 중".
+- **출처**: `source` `'brake'` → "앞차 브레이크", `'stop'` → "앞차 정지", `null` → 표시 안 함/"없음". `releasing`이면 "해제 중".
 - **뒷차 속도**: `rearSpeedX10 / 10` % × 0.8 = km/h (= 앞차 속도). 값이 `null`이면 `-`.
 - **상태 문구**: `linkOk`가 false면 "광 링크 끊김". REAR_STATE가 3.5초 넘게 안 오면 패널을 회색 처리하고 "브레이크 상태 대기"를 표시.
 
 ## 5. 3D 장면 연동
 
-- 앞차는 지금처럼 TX_REFERENCE에서 온 속도로 움직인다.
+- 앞차는 TX_REFERENCE payload의 속도 x10으로 움직인다.
 - **뒷차 속도는 REAR_STATE의 `rear_speed_x10`**(= 앞차 속도)을 사용한다. 속도 변화는 현재 장면의 가감속 보간을 그대로 쓰되 REAR_STATE 갱신(100 ms)에 맞춰 부드럽게 따라가게 한다.
-- 뒷차 **브레이크등/밝기를 브레이크 각도에 비례**해 표시한다(예: 강도 = `brakeAngleX10 / 900`, 0°이면 꺼짐). 이때 뒷차는 계속 앞차 속도를 따라간다(브레이크 때문에 더 느려지지 않는다).
+- 뒷차 **브레이크등/밝기를 브레이크 각도에 비례**해 표시한다(예: 강도 = `brakeAngleX10 / 900`, 0°이면 꺼짐; 앞차 브레이크등은 앞차 페달 %). 이때 뒷차는 계속 앞차 속도를 따라간다(브레이크 때문에 더 느려지지 않는다).
 - REAR_STATE가 끊기면 위 2번의 대체 방식(RX_CANDIDATE source 2)으로 돌아간다.
 
 ## 6. 확인 목록
 
 1. source 1 RX_CANDIDATE와 source 2 TX_REFERENCE를 받아도 화면이 깨지거나 에러가 나지 않는다(무시).
 2. "송수신 데이터" 메뉴에 #1 송신, #2 수신, #2 수신 상태만 보인다.
-3. REAR_STATE가 오면 각도 게이지·목표·출처(앞차 감속/앞차 정지)·해제 중·뒷차 속도가 갱신된다. 조작 UI(슬라이더/해제 버튼)는 없다.
-4. 3D 장면에서 뒷차가 앞차 속도를 따라가고, 브레이크등 강도가 각도에 비례한다. 앞차가 갑자기 느려지면 각도가 커지고, 마지막 감속 뒤 약 2초 동안 유지한 다음 0°로 풀린다.
+3. REAR_STATE가 오면 각도 게이지·목표·출처(앞차 브레이크/앞차 정지)·해제 중·뒷차 속도가 갱신된다. 조작 UI(슬라이더/해제 버튼)는 없다.
+4. 3D 장면에서 뒷차가 앞차 속도를 따라가고, 브레이크등 강도가 각도에 비례한다. 앞차 페달을 누르면 각도가 커지고, 페달을 풀면 약 2초 유지한 다음 페달을 따라 내려간다.
 
 ---

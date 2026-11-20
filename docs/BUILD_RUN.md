@@ -80,7 +80,7 @@ sh scripts/flash_stm32.sh 1
 sh scripts/flash_stm32.sh 2 ACTUAL_STLINK_SERIAL
 ```
 
-#1 펌웨어는 슬라이드 가변저항 속도 빌드 하나뿐이다. `sh scripts/flash_stm32.sh 1`로 업로드한다(`TX_ON_INPUT=speed sh scripts/flash_stm32.sh 1`도 계속 허용되지만 다른 값은 오류다).
+#1 펌웨어는 앞차(기본 80 km/h 주행, 슬라이드 가변저항 = 브레이크 페달) 빌드 하나뿐이다. 감속/가속 상수 `FRONT_DECEL`(기본 50 %/s)·`FRONT_ACCEL`(기본 12 %/s)은 빌드 옵션이 아니라 firmware/stm32/main.c의 상수다. `sh scripts/flash_stm32.sh 1`로 업로드한다(`TX_ON_INPUT=speed sh scripts/flash_stm32.sh 1`도 계속 허용되지만 다른 값은 오류다).
 
 #2 브레이크(드라이버 내장 모듈, [WIRING.md](WIRING.md) 6.4)는 환경 변수로 빌드 옵션을 준다. 값을 바꾸면 강제로 다시 빌드한다.
 
@@ -90,11 +90,11 @@ sh scripts/flash_stm32.sh 2
 BRAKE_PULSES_90=400 sh scripts/flash_stm32.sh 2   # 90° 행정의 펄스 수(기본 50 = full step 1.8°/펄스; 1/2, 1/4, 1/8 마이크로스텝이면 100, 200, 400)
 BRAKE_DIR_INVERT=1 sh scripts/flash_stm32.sh 2    # 브레이크가 반대로 돌 때
 BRAKE_COM_GND=1 sh scripts/flash_stm32.sh 2       # 모듈 COM을 GND에 연결할 때(push-pull, active high 3.3 V)
-BRAKE_FULL_DECEL=50 sh scripts/flash_stm32.sh 2   # 90°에 해당하는 감속(%/s, 기본 100; 작을수록 민감)
+BRAKE_FULL_DECEL=50 sh scripts/flash_stm32.sh 2   # 옛 #1 펌웨어(브레이크 값 없음) 호환용 감도(%/s, 기본 100)
 BRAKE_SELFTEST=0 sh scripts/flash_stm32.sh 2       # 전원 켤 때 0°→90°→0° 자가 점검 끄기(기본 켜짐)
 BRAKE_SELFTEST=2 sh scripts/flash_stm32.sh 2       # 모터 시험: 광 링크 무시, 0°↔90°를 2초씩 계속 왕복
 BRAKE_PULSE_US=200 sh scripts/flash_stm32.sh 2     # STP 펄스 폭(µs, 기본 50)
-BRAKE_PULSES_90=400 BRAKE_HOLD_MS=3000 sh scripts/flash_stm32.sh 2   # 감속 뒤 최대 각도 유지 시간(ms, 기본 2000)
+BRAKE_PULSES_90=400 BRAKE_HOLD_MS=3000 sh scripts/flash_stm32.sh 2   # 페달을 푼 뒤 최대 각도 유지 시간(ms, 기본 2000)
 ```
 
 `BRAKE_EN_FREE=1`은 브레이크가 완전히 풀렸을 때 EN을 활성화한다(기본은 EN 비활성 = 드라이버 상시 활성).

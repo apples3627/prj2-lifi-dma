@@ -15,10 +15,10 @@
 
 ## 기능
 
-- #1: 슬라이드 가변저항 속도 입력(`sh scripts/flash_stm32.sh 1`, A0/PA0 1 kS/s, 변화 시 송신 + 300ms 확인 + 1초 keep-alive, 5V 구동·10kΩ/15kΩ 분압, B1 정지), GPIO에 직결한 레이저 NRZ OOK 광 송신(PN9 whitening), 원본 기준 데이터 전달.
+- #1 앞차: 전원을 켜면 기본 100 % = 80 km/h로 주행. 슬라이드 가변저항은 앞차 브레이크 페달 0~100 %(`sh scripts/flash_stm32.sh 1`, A0/PA0 1 kS/s, 5V 구동·10kΩ/15kΩ 분압): 누르는 동안 페달 × `FRONT_DECEL`(펌웨어 상수 main.c, 기본 50 %/s)로 감속하고 2 % 미만이면 `FRONT_ACCEL`(기본 12 %/s)로 80 km/h까지 다시 가속, B1 = 비상정지(브레이크 100 %, 페달을 3 % 움직이면 해제). 속도·브레이크 변화 시 송신 + 300ms 확인 + 1초 keep-alive, GPIO에 직결한 레이저 NRZ OOK 광 송신(PN9 whitening), 원본 기준 데이터 전달.
 - #2: BPW34 포토다이오드 + MCP6022 TIA 수광부, 타이머 기반64 kS/s ADC, DMA circular 또는 EOC IRQ, 주변광 보상 NRZ 복조(PN9 de-whitening)·CRC, 연속256점 파형 snapshot.
 - 단방향 광 링크: #1 D12 레이저 → #2 A0 BPW34 TIA. 역방향(ACK) 링크는 제거됨. #2 D12는 64 kHz 진단 펄스이므로 부하를 연결하지 않는다.
-- 뒷차 브레이크: #2에 스텝모터(SBD-KH56KM2-901, 드라이버 내장 모듈, STP/DIR/EN = D7/D6/D5, 스텝 펄스, 0~90°). 조작 없이 광으로 받은 앞차 속도가 떨어지면 자동으로 돌고 감속이 빠를수록 더 돈다(`BRAKE_FULL_DECEL`, 기본 100 %/s = 90°; 감속 뒤 2초 유지 `BRAKE_HOLD_MS`). 뒷차 속도 = 앞차 속도. 상태 프레임 REAR_STATE(0x14). 배선은 [WIRING.md](docs/WIRING.md) 6.4.
+- 뒷차 브레이크: #2에 스텝모터(SBD-KH56KM2-901, 드라이버 내장 모듈, STP/DIR/EN = D7/D6/D5, 스텝 펄스, 0~90°). 조작 없이 광으로 받은 앞차 브레이크 페달 값 × 90°만큼 돈다(앞차 정지 = 90°). 값이 커지면 즉시 따라가고, 페달을 풀면 최대값을 2초(`BRAKE_HOLD_MS`) 유지한 뒤 페달을 따라 내려간다. 뒷차 속도 = 앞차 속도. 상태 프레임 REAR_STATE(0x14). 배선은 [WIRING.md](docs/WIRING.md) 6.4.
 - 수신 상태: #2 수신기가 RX_STATUS(0x13)로 에러 코드·카운터를 보고하고, 대시보드 "송수신 데이터" 탭과 `web/link-monitor.js`가 #1 송신·#2 수신 프레임과 함께 표시.
 - #3: UART 두 링크 통합, 원본/수신 BER·프레임 누락, Q15 FFT256, OOK SNR 추정, 주변광 ADC,3단계 적응형 속도.
 - Uno: SPI slave와 PC 전용 USART0 500 kbaud 사이의 비차단 링버퍼 브릿지.

@@ -17,6 +17,7 @@ from .protocol import (
     RX_CANDIDATE,
     REAR_STATE,
     parse_rear_state,
+    parse_speed_payload,
     TX_REFERENCE,
     RX_STATUS,
     RX_ERROR_TEXT,
@@ -298,7 +299,8 @@ class AppState:
         self.last_frame = {}
         self.last_optical_ok = None
         self.last_tx_reference = None
-        self.speed = None
+        self.speed = None  # (pct, adc, stop, seq, t, speed_x10, brake_x10) from #2 RX
+        self.tx_speed = None  # same layout, from the #1 wired TX_REFERENCE
         self.rear_state = None
         self.received_message = None
         self.rx_status = {}
@@ -349,6 +351,21 @@ class AppState:
             return
         if f.type == TX_REFERENCE and f.source == 1 and len(f.data) == 22:
             self._log_link("1tx", f.data, now, None)
+            if f.data[4] <= 2 and f.data[5] == 16 and max(struct.unpack_from("<HH", f.data, 6)) <= 4095:
+                try:
+                    sp = parse_speed_payload(f.data[6:22])
+                except ValueError:
+                    sp = None
+                if sp and sp["is_speed"]:
+                    self.tx_speed = (
+                        sp["speed_pct"],
+                        sp["slider_adc"],
+                        sp["front_stop"],
+                        struct.unpack_from("<I", f.data)[0],
+                        now,
+                        sp["speed_x10"],
+                        sp["brake_x10"],
+                    )
         if f.type == RX_CANDIDATE and f.source == 2 and len(f.data) == 36:
             self._log_link("2rx", f.data, now, struct.unpack_from("<H", f.data, 16)[0])
         if (
@@ -368,12 +385,15 @@ class AppState:
                 if not status & 16 and f.data[18] == 16 and max(sensors[:2]) <= 4095:
                     if sensors[4] & 0x2000:
                         seq = struct.unpack_from("<I", f.data, 4)[0]
+                        has = bool(sensors[4] & 0x8000)
                         self.speed = (
                             sensors[1],
                             sensors[0],
                             bool(sensors[4] & 0x4000),
                             seq,
                             now,
+                            (sensors[3] & 0xFFFF) if has else sensors[1] * 10,
+                            sensors[2] if has else None,
                         )
                     code = (sensors[4] >> 8) & 7
                     if 1 <= code <= 5:

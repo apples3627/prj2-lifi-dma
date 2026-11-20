@@ -246,7 +246,7 @@ class Dashboard:
             self.payload.setText(
                 f"Restored {'TEST PRBS' if p['status'] & 16 else 'SENSOR'} payload · seq {p['seq']} · CRC {'OK' if p['status'] & 4 else 'FAIL'} · {p['raw']}"
                 + (
-                    f" · 슬라이더 ADC={p['sensors'][0]} 속도={p['sensors'][1]}%"
+                    f" · 슬라이더(브레이크) ADC={p['sensors'][0]} 속도={p['sensors'][1]}%"
                     if p["status"] & 4 and not p["status"] & 16
                     else ""
                 )

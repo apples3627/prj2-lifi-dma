@@ -293,7 +293,7 @@ def parse_rx_status(data: bytes) -> dict:
 def parse_rear_state(data: bytes) -> dict:
     """REAR_STATE (0x14) payload from #2, 16 bytes little-endian.
 
-    The brake is automatic: source 0 none, 3 front deceleration, 4 front STOP.
+    The brake is automatic: source 0 none, 3 front brake pedal, 4 front STOP, 5 self test.
     flags bit3 = releasing (motor moving back toward 0 deg). rear speed = front speed.
     """
     if len(data) != 16:
@@ -312,4 +312,28 @@ def parse_rear_state(data: bytes) -> dict:
         releasing=bool(flags & 8),
         source=src,
         forward_seq=seq,
+    )
+
+
+def parse_speed_payload(data: bytes) -> dict:
+    """16-byte speed frame payload (TX_REFERENCE data / RX_CANDIDATE data[19..34]).
+
+    [0..1] slider ADC (brake pedal raw), [2..3] speed %, [4..5] brake x10,
+    [6..7] speed x10, [8..9] flags (bit13 speed, bit14 STOP, bit15 brake/speed x10
+    present), [10..11] seq, [12..15] ms. Without bit15 the x10 fields are unused:
+    brake_x10 is None and speed_x10 = speed % * 10.
+    """
+    if len(data) != 16:
+        raise ValueError("speed payload length invalid")
+    adc, pct, brake, speed10, flags, _seq, _ms = struct.unpack("<HHHHHHI", data)
+    has = bool(flags & 0x8000)
+    return dict(
+        slider_adc=adc,
+        speed_pct=pct,
+        brake_x10=brake if has else None,
+        speed_x10=speed10 if has else pct * 10,
+        front_stop=bool(flags & 0x4000),
+        is_speed=bool(flags & 0x2000),
+        code=(flags >> 8) & 7,
+        has_brake=has,
     )

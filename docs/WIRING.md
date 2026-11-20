@@ -77,7 +77,7 @@ Nucleo PB6은 GPIO CS이며 SPI hardware NSS PA4와 다르다. Uno D10은 반드
 | Photoresistor AO 또는 3.3V 분압 중점 | PA0 / CN7-28 / A0 |
 | 모드 전환 | 보드 B1 USER 버튼 / PC13 |
 
-슬라이드 가변저항(ELB030638)은 5V(Nucleo 5V 핀)로 구동하며 출력은 0~5V다. 출력을 PA0에 직접 연결하면 안 된다(ADC 입력은 0~3.3V). 분압기를 거친다. "Little Highway" 웹 시뮬레이터의 배선과 같다.
+슬라이드 가변저항(ELB030638)은 #1 앞차의 **브레이크 페달**이다(0~100 %, 속도 입력이 아니다). 5V(Nucleo 5V 핀)로 구동하며 출력은 0~5V다. 출력을 PA0에 직접 연결하면 안 된다(ADC 입력은 0~3.3V). 분압기를 거친다. "Little Highway" 웹 시뮬레이터의 배선과 같다.
 
 ```
  Slide pot VCC ─── 5V (Nucleo 5V 핀)
@@ -86,7 +86,7 @@ Nucleo PB6은 GPIO CS이며 SPI hardware NSS PA4와 다르다. Uno D10은 반드
                           └── 15kΩ ── GND
 ```
 
-출력이 5V일 때 PA0은 약 3.0V(ADC ≈3720)가 된다. 출력이 두 개인 모듈이면 하나만 사용한다. 펌웨어는 ADC 60~3700을 속도 0~100%로 매핑한다(양 끝 불감대). #1의 A1/PA1, A2/PA4, A4/PC1, A5/PC0, PB0/PB1, PB10은 비어 있다(#3의 PB10은 #1로 가는 UART TX이므로 그대로 둔다). 광 링크는 **레이저 → BPW34 포토다이오드 + MCP6022 TIA**를 기본 구성으로 한다. 이전 Flame(KY-026) 모듈은 LM393 보드의 느린 응답과 주변광 포화 때문에 더 이상 사용하지 않는다.
+출력이 5V일 때 PA0은 약 3.0V(ADC ≈3720)가 된다. 출력이 두 개인 모듈이면 하나만 사용한다. 펌웨어는 ADC 60~3700을 브레이크 페달 0~100%로 매핑한다(양 끝 불감대). #1의 A1/PA1, A2/PA4, A4/PC1, A5/PC0, PB0/PB1, PB10은 비어 있다(#3의 PB10은 #1로 가는 UART TX이므로 그대로 둔다). 광 링크는 **레이저 → BPW34 포토다이오드 + MCP6022 TIA**를 기본 구성으로 한다. 이전 Flame(KY-026) 모듈은 LM393 보드의 느린 응답과 주변광 포화 때문에 더 이상 사용하지 않는다.
 
 ## 6. 광 링크 회로: 레이저 송신 + BPW34 수신
 
@@ -144,7 +144,7 @@ Nucleo PB6은 GPIO CS이며 SPI hardware NSS PA4와 다르다. Uno D10은 반드
 
 ### 6.4 뒷차 브레이크 스텝모터 (#2)
 
-뒷차(#2)에는 스텝모터가 뒷차의 제동을 **자동으로 표현**한다(사람이 조작하지 않는다). 광으로 받은 앞차 속도가 떨어지면 모터가 돌고, 감속이 빠를수록 더 많이 돈다(0~90°). 구동 모듈은 **드라이버 내장형 SBD-KH56KM2-901**(모터 KH56KM2-901: 2상 하이브리드, 1.8°/step, 상당 3 A 유니폴라, Nidec 데이터시트)이며 입력은 **COM, DIR, STP, EN**이다. 펌웨어는 위상 패턴이 아니라 STP 펄스(와 DIR 레벨)만 출력한다.
+뒷차(#2)에는 스텝모터가 **앞차 브레이크 페달 각도**를 자동으로 표현한다(사람이 조작하지 않는다). 각도 = 광으로 받은 앞차 브레이크 % × 90°(앞차 정지 = 90°, 0~90°). 값이 커지면 즉시 움직이고, 페달을 풀면 최대값을 2초(`BRAKE_HOLD_MS`) 유지한 뒤 페달을 따라 내려간다. 구동 모듈은 **드라이버 내장형 SBD-KH56KM2-901**(모터 KH56KM2-901: 2상 하이브리드, 1.8°/step, 상당 3 A 유니폴라, Nidec 데이터시트)이며 입력은 **COM, DIR, STP, EN**이다. 펌웨어는 위상 패턴이 아니라 STP 펄스(와 DIR 레벨)만 출력한다.
 
 ```
  Nucleo #2                    브레이크 모듈 (옵토 입력)            모터
@@ -168,8 +168,8 @@ sh scripts/flash_stm32.sh 2
 BRAKE_PULSES_90=400 sh scripts/flash_stm32.sh 2
 BRAKE_DIR_INVERT=1 sh scripts/flash_stm32.sh 2   # 반대로 돌 때
 BRAKE_COM_GND=1 sh scripts/flash_stm32.sh 2      # COM을 GND에 연결할 때
-BRAKE_FULL_DECEL=50 sh scripts/flash_stm32.sh 2  # 더 민감하게(기본 100 %/s)
-BRAKE_HOLD_MS=3000 sh scripts/flash_stm32.sh 2   # 감속 뒤 최대 각도 유지 시간(ms, 기본 2000)
+BRAKE_FULL_DECEL=50 sh scripts/flash_stm32.sh 2  # (옛 #1 펌웨어 호환용: 속도 하락률 방식의 감도, 기본 100 %/s)
+BRAKE_HOLD_MS=3000 sh scripts/flash_stm32.sh 2   # 페달을 푼 뒤 최대 각도 유지 시간(ms, 기본 2000)
 BRAKE_SELFTEST=0 sh scripts/flash_stm32.sh 2     # 자가 점검 끄기(기본 1)
 BRAKE_SELFTEST=2 sh scripts/flash_stm32.sh 2     # 모터 시험(0°↔90° 계속 왕복)
 BRAKE_PULSE_US=200 sh scripts/flash_stm32.sh 2   # STP 펄스 폭(기본 50 µs)
@@ -177,9 +177,9 @@ BRAKE_PULSE_US=200 sh scripts/flash_stm32.sh 2   # STP 펄스 폭(기본 50 µs)
 
   **현재 권장 업로드**(COM 5 V, DIP M0 OFF M1 OFF M2 ON M4 ON = 1/8 마이크로스텝): `BRAKE_PULSES_90=400 sh scripts/flash_stm32.sh 2`
 
-  **제동 유지**: 앞차 감속으로 브레이크가 걸리면 앞차가 계속 느려지는 동안 최대 각도를 유지하고, 마지막 감속 뒤 `BRAKE_HOLD_MS`(기본 2000 ms) 동안 더 유지한 뒤 0°로 푼다. 앞차가 다시 빨라져도 일찍 풀지 않는다. 앞차 STOP이면 해제될 때까지 90°, 광 링크가 3.5초 끊기면 푼다.
+  **제동 유지**: 앞차 페달이 더 커지면 즉시 따라가고, 페달을 풀면 최대값을 `BRAKE_HOLD_MS`(기본 2000 ms = 2초) 유지한 뒤 페달을 따라 내려간다. 앞차 STOP이면 해제될 때까지 90°, 광 링크가 3.5초 끊기면 0°로 푼다.
 
-  **전원 자가 점검**: 전원을 켜고 0.5초 뒤 모터가 0° → 90° → 0°로 한 번 돈다(광 링크 없이 배선·DIP 설정 확인용, REAR_STATE source 5). 끄려면 `BRAKE_SELFTEST=0`. `BRAKE_SELFTEST=2`는 광 링크를 무시하고 0°↔90°를 2초씩 계속 왕복하는 모터 시험 모드다. STP 펄스 폭은 `BRAKE_PULSE_US`(기본 50 µs). 그 뒤로는 앞차 신호를 정상으로 받는 중에 앞차 속도가 떨어질 때만 돈다.
+  **전원 자가 점검**: 전원을 켜고 0.5초 뒤 모터가 0° → 90° → 0°로 한 번 돈다(광 링크 없이 배선·DIP 설정 확인용, REAR_STATE source 5). 끄려면 `BRAKE_SELFTEST=0`. `BRAKE_SELFTEST=2`는 광 링크를 무시하고 0°↔90°를 2초씩 계속 왕복하는 모터 시험 모드다. STP 펄스 폭은 `BRAKE_PULSE_US`(기본 50 µs). 그 뒤로는 앞차 신호를 정상으로 받는 중에 앞차 브레이크가 걸릴 때만 돈다.
 
   **오실로스코프로 볼 때**(프로브 접지는 Nucleo GND에만 연결):
 
@@ -192,7 +192,7 @@ BRAKE_PULSE_US=200 sh scripts/flash_stm32.sh 2   # STP 펄스 폭(기본 50 µs)
 
   STP가 평소에도 평평한 약 0 V이거나 노이즈가 많으면 COM의 +5 V가 입력에 닿지 않는 것이다(COM 선을 확인하고, COM을 다른 5 V 전원에서 가져오면 GND를 공유한다).
 
-  `BRAKE_FULL_DECEL`(기본 100 %/s)은 90°에 해당하는 감속량이다. 50이면 50 %/s의 감속으로도 90°가 된다. `BRAKE_EN_FREE=1`은 브레이크가 완전히 풀렸을 때 EN을 활성화한다(EN 활성 = 모터 꺼짐인 드라이버에서 축을 자유롭게 함). 기본은 EN을 활성화하지 않는다.
+  `BRAKE_FULL_DECEL`(기본 100 %/s)은 브레이크 값이 없는 옛 #1 펌웨어(flags bit15 없음)와 함께 쓸 때만 의미가 있다(속도 하락률 → 각도, 90°에 해당하는 감속량). 앞차 펌웨어의 `FRONT_DECEL`/`FRONT_ACCEL`은 Makefile 옵션이 아니라 main.c의 펌웨어 상수다. `BRAKE_EN_FREE=1`은 브레이크가 완전히 풀렸을 때 EN을 활성화한다(EN 활성 = 모터 꺼짐인 드라이버에서 축을 자유롭게 함). 기본은 EN을 활성화하지 않는다.
 
 #2에서 사용하는 핀: A0/PA0(BPW34 TIA), D12/PA6(64 kHz 진단 펄스, 부하 연결 금지), PB7(선택 지터 점퍼 입력), D8/PA9 + D2/PA10(#3 UART), D7/PA8(STP), D6/PB10(DIR), D5/PB4(EN), LD2/PA5(= D13, 보드 LED), PA2/PA3(ST-LINK VCP = D1/D0), PA13/PA14(SWD).
 
