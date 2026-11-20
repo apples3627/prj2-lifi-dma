@@ -294,11 +294,13 @@ def parse_rear_state(data: bytes) -> dict:
     """REAR_STATE (0x14) payload from #2, 16 bytes little-endian.
 
     The brake is automatic: source 0 none, 3 front brake pedal, 4 front STOP, 5 self test.
-    flags bit3 = releasing (motor moving back toward 0 deg). rear speed = front speed.
+    flags bit0 = fresh optical link (frame within 1.5 s), bit1 moving, bit2 front STOP,
+    bit3 releasing, bit4 = bytes [14..15] hold the gap (x10, 0.1 m). rear_speed_x10 is the
+    simulated rear-car speed (0..1100, 1000 = 80 km/h; may exceed 100 %).
     """
     if len(data) != 16:
         raise ValueError("REAR_STATE payload length invalid")
-    rid, front, angle, target, rear, flags, src, seq = struct.unpack("<IHHHHBBH", data)
+    rid, front, angle, target, rear, flags, src, gap = struct.unpack("<IHHHHBBH", data)
     none = lambda v: None if v == 0xFFFF else v
     return dict(
         report_id=rid,
@@ -311,7 +313,8 @@ def parse_rear_state(data: bytes) -> dict:
         front_stop=bool(flags & 4),
         releasing=bool(flags & 8),
         source=src,
-        forward_seq=seq,
+        fresh=bool(flags & 1),
+        gap_m=(gap / 10 if flags & 16 else None),
     )
 
 

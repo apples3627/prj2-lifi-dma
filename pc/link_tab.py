@@ -116,10 +116,13 @@ class LinkTab(QtWidgets.QWidget):
         else:
             rear = rs["rear_speed_x10"]
             rear_text = "-" if rear is None else f"{rear / 10:.1f}%"
+            gap = rs.get("gap_m")
             self.brake.setText(
                 f"뒷차 브레이크 {rs['brake_angle_x10'] / 10:.1f}°"
                 + (" (해제 중)" if rs["releasing"] else "")
                 + f" · 뒷차 속도 {rear_text}"
+                + ("" if gap is None else f" · 간격 {gap:.1f} m")
+                + ("" if rs.get("fresh", True) else " · 광 링크 끊김")
             )
         self._fill(
             self.events,

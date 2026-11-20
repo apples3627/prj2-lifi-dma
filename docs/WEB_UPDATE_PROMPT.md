@@ -1,5 +1,7 @@
 # 웹 개발자에게 붙여넣을 프롬프트 (Little Highway 업데이트)
 
+> **이후 변경**: 뒷차 속도·간격은 #2의 뒷차 모델이 계산하며 REAR_STATE [14..15]는 forward_seq가 아니라 간격(0.1 m)이다. 최신 웹 변경은 [WEB_UPDATE_PROMPT_AEB.md](WEB_UPDATE_PROMPT_AEB.md)를 따른다.
+
 아래 `---` 사이의 내용을 그대로 복사해서 전달한다. 이 문서만으로 작업할 수 있도록 작성했다. 첨부로 `web/link-monitor.js`(이 저장소)를 함께 준다.
 
 ---
@@ -37,7 +39,7 @@ PRJ2 하드웨어(STM32 Li-Fi 자동차)가 바뀌었다. 기존 사이트(Web S
 | 13 | brake_source u8 | 0 없음, 3 앞차 브레이크(페달), 4 앞차 정지, 5 전원 자가 점검 (1, 2는 쓰지 않음) |
 | 14 | forward_seq u16 | 마지막 정방향 광 프레임 seq의 하위 16 bit |
 
-모터가 움직이는 동안 100 ms마다, 그렇지 않으면 1초마다 온다. `link-monitor.js`의 `parseLinkFrame(type, source, payload)`가 `0x14`를 이미 해석해 다음 객체를 돌려준다(0xFFFF는 `null`):
+모터가 움직이거나 앞차 속도·브레이크가 바뀌면 100 ms 안에, 그렇지 않으면 1초마다 온다. `link-monitor.js`의 `parseLinkFrame(type, source, payload)`가 `0x14`를 이미 해석해 다음 객체를 돌려준다(0xFFFF는 `null`):
 
 ```js
 { kind: 'rearState', frontSpeedX10, brakeAngleX10, brakeTargetX10, rearSpeedX10,

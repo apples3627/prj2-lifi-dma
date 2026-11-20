@@ -65,6 +65,15 @@ static void resume_poll(void) {
 }
 #endif
 static bool reference_valid = true;
+/* Front-car dynamics, shared by #1 (drives) and #2 (models the follower):
+ * full pedal slows at FRONT_DECEL %/s, release climbs at FRONT_ACCEL %/s,
+ * 100 % = 80 km/h. */
+#ifndef FRONT_DECEL
+#define FRONT_DECEL 50
+#endif
+#ifndef FRONT_ACCEL
+#define FRONT_ACCEL 12
+#endif
 static void process_frame(unsigned link, p2_frame_t *f);
 static void send_metrics(bool is_diag);
 static void frame_init(p2_frame_t *f, uint8_t type, uint16_t length) {
@@ -132,12 +141,6 @@ static bool was_emitting;
  * brake x10 (0..1000, 1000 while STOP), [6..7] speed x10 (0..1000),
  * [8..9] flags SPEED_FRAME | BRAKE_FIELDS (+ SPEED_STOP and message code 5
  * while stopped), [10..11] seq, [12..15] ms. */
-#ifndef FRONT_DECEL
-#define FRONT_DECEL 50
-#endif
-#ifndef FRONT_ACCEL
-#define FRONT_ACCEL 12
-#endif
 enum { SPEED_FRAME = 1u << 13, SPEED_STOP = 1u << 14, BRAKE_FIELDS = 1u << 15, DRIVE_STOP = 5 };
 enum { SLIDER_LOW = 60u, SLIDER_SPAN = 3640u, SLIDER_HYSTERESIS = 12u, PEDAL_DEADBAND = 2u };
 enum { SPEED_REPEAT_MS = 300u, SPEED_KEEPALIVE_MS = 1000u, DRIVE_FULL = 1000000u };
@@ -480,6 +483,41 @@ static void brake_request(int32_t steps, uint8_t source) {
     if (steps >= brake_target && (steps != brake_target || (steps && brake_source != source)))
         brake_set_target(steps, source); /* tighten at once; easing waits for drive-off */
 }
+/* ---- Rear-car model (#2 simulates the following car) ----
+ * Automated emergency braking: when the front car brakes at x m/s^2 (from
+ * the pedal it sends over light), the rear brakes at x (1 - e^(-k/d)), d =
+ * gap in metres (REAR_K_M = k, default 100 m): close -> almost x, far ->
+ * gentler, never more than x so hard braking does not cascade. Otherwise a
+ * gentle gap controller (<= 2 m/s^2, up to 10 % over cruise to catch up)
+ * keeps the REAR_GAP_M (32 m) gap. Without a fresh optical frame (1.5 s)
+ * the rear knows nothing: it keeps its speed and does not brake, so a
+ * blocked beam makes it run into the front car on the web.
+ * Units: m/s, m/s^2, m. 100 % = 80 km/h = 22.22 m/s. */
+#ifndef REAR_K_M
+#define REAR_K_M 100
+#endif
+#ifndef REAR_GAP_M
+#define REAR_GAP_M 32
+#endif
+#define V_CRUISE (80.0f / 3.6f)
+#define A_FRONT_BRAKE (FRONT_DECEL / 100.0f * V_CRUISE)
+#define A_FRONT_ACCEL (FRONT_ACCEL / 100.0f * V_CRUISE)
+#define REAR_V_MAX (1.1f * V_CRUISE)
+enum { REAR_FRESH_MS = 1500u, REAR_TICK_MS = 10u };
+static float front_v = V_CRUISE, front_decel, rear_v = V_CRUISE, rear_gap = REAR_GAP_M, rear_decel;
+static uint32_t rear_tick_at;
+static bool rear_fresh;
+
+/* e^-u for u >= 0 without libm: e^-u = (e^(-u/16))^16, 5-term series. */
+static float exp_neg(float u) {
+    if (u > 30.0f)
+        return 0.0f;
+    float y = u / 16.0f;
+    float e = 1.0f - y + y * y / 2.0f - y * y * y / 6.0f + y * y * y * y / 24.0f;
+    for (int i = 0; i < 4; i++)
+        e *= e;
+    return e;
+}
 /* A new speed frame arrived. brake_x10 = front pedal 0..1000, or 0xFFFF
  * when the frame has no brake field (older #1): use the speed drop rate. */
 static void brake_on_speed(uint16_t speed_x10, uint16_t brake_x10_in) {
@@ -487,16 +525,18 @@ static void brake_on_speed(uint16_t speed_x10, uint16_t brake_x10_in) {
     bool had = forward_speed_x10 != 0xffffu && now - forward_speed_at < RX_LINK_MS;
     if (brake_x10_in != 0xffffu) {
         uint32_t b = brake_x10_in > 1000u ? 1000u : brake_x10_in;
-        brake_request((int32_t)((b * BRAKE_STEPS + 500u) / 1000u), BRAKE_SRC_DECEL);
+        front_decel = b < 20u ? 0.0f : (float)b / 1000.0f * A_FRONT_BRAKE;
     } else if (had && speed_x10 < forward_speed_x10) {
         uint32_t dt = now - forward_speed_at;
         if (dt < 50u)
             dt = 50u;
-        uint32_t rate = (uint32_t)(forward_speed_x10 - speed_x10) * 1000u / dt; /* 0.1 %/s */
-        int32_t steps = (int32_t)((rate * BRAKE_STEPS + BRAKE_FULL_DECEL * 5u) / (BRAKE_FULL_DECEL * 10u));
-        brake_request(steps < 1 ? 1 : steps, BRAKE_SRC_DECEL);
-    } else if (brake_x10_in == 0xffffu)
-        brake_cmd = 0;
+        front_decel = (float)(forward_speed_x10 - speed_x10) / 1000.0f * V_CRUISE * 1000.0f / (float)dt;
+    } else
+        front_decel = 0.0f;
+    /* Report a new front speed within 100 ms (stale REAR_STATE caused hits). */
+    if (speed_x10 != forward_speed_x10)
+        brake_report_due = true;
+    front_v = (float)speed_x10 / 1000.0f * V_CRUISE;
     /* The front car drives off again: let the brake come back. */
     if (had && speed_x10 > forward_speed_x10 && !forward_stop && brake_selftest == SELFTEST_DONE &&
         brake_target > brake_cmd)
@@ -504,18 +544,64 @@ static void brake_on_speed(uint16_t speed_x10, uint16_t brake_x10_in) {
     forward_speed_x10 = speed_x10;
     forward_speed_at = now;
 }
-static uint16_t rear_speed_x10(void) { return forward_speed_x10; }
-/* REAR_STATE (type 0x14, 16 B): report_id u32, front speed x10 u16 (0.1 %,
- * 0xFFFF none), brake angle x10 u16 (0.1 deg), brake target x10 u16, rear
- * speed x10 u16 (front x (1 - angle/90), 0xFFFF none), flags u8 (bit0 link
- * ok, bit1 motor moving, bit2 front STOP, bit3 releasing), brake source u8
- * (0 none, 3 front deceleration, 4 front STOP, 5 power-up self-test), last forward optical seq
- * low16 u16. Sent every 100 ms while the brake moves or after a change,
- * otherwise every second. Rear speed = front speed (the motor only shows
- * the braking). */
+static void rear_model_poll(void) {
+    uint32_t now = board_ms;
+    if (now - rear_tick_at < REAR_TICK_MS)
+        return;
+    float dt = (float)(now - rear_tick_at) / 1000.0f;
+    rear_tick_at = now;
+    if (dt > 0.1f)
+        dt = 0.1f;
+    rear_fresh = forward_seen && now - forward_ok_at < REAR_FRESH_MS;
+    if (rear_fresh) { /* extrapolate the front between frames */
+        if (front_decel > 0.0f)
+            front_v = front_v > front_decel * dt ? front_v - front_decel * dt : 0.0f;
+        else if (front_v < V_CRUISE && !forward_stop)
+            front_v = front_v + A_FRONT_ACCEL * dt < V_CRUISE ? front_v + A_FRONT_ACCEL * dt : V_CRUISE;
+    }
+    rear_gap += (front_v - rear_v) * dt;
+    if (rear_gap < 0.0f)
+        rear_gap = 0.0f;
+    float dec = 0.0f, acc = 0.0f;
+    if (rear_fresh) {
+        if (front_decel > 0.0f) {
+            float d = rear_gap > 0.5f ? rear_gap : 0.5f;
+            dec = front_decel * (1.0f - exp_neg((float)REAR_K_M / d));
+        }
+        float vt = front_v + 0.2f * (rear_gap - (float)REAR_GAP_M);
+        vt = vt < 0.0f ? 0.0f : vt > REAR_V_MAX ? REAR_V_MAX : vt;
+        float e = vt - rear_v;
+        if (e < 0.0f) {
+            float c = -e * 0.5f > 2.0f ? 2.0f : -e * 0.5f;
+            if (c > dec)
+                dec = c;
+        } else if (dec == 0.0f)
+            acc = e * 0.5f > 1.5f * A_FRONT_ACCEL ? 1.5f * A_FRONT_ACCEL : e * 0.5f;
+    }
+    rear_v += (acc - dec) * dt;
+    rear_v = rear_v < 0.0f ? 0.0f : rear_v > REAR_V_MAX ? REAR_V_MAX : rear_v;
+    rear_decel = dec;
+    if (brake_selftest != SELFTEST_DONE)
+        return;
+    if (!rear_fresh) { /* no information: the brake is not used */
+        brake_cmd = 0;
+        if (brake_target)
+            brake_set_target(0, BRAKE_SRC_NONE);
+        return;
+    }
+    /* Stepper angle = rear braking / full front braking x 90 deg. */
+    float r = dec / A_FRONT_BRAKE;
+    int32_t steps = (int32_t)(r * (float)BRAKE_STEPS + 0.5f);
+    brake_request(steps > (int32_t)BRAKE_STEPS ? (int32_t)BRAKE_STEPS : steps,
+                  forward_stop ? BRAKE_SRC_STOP : BRAKE_SRC_DECEL);
+}
+static uint16_t rear_speed_x10(void) { return (uint16_t)(rear_v / V_CRUISE * 1000.0f + 0.5f); }
 static void rear_state_report(void) {
     bool moving = brake_pos != brake_target;
-    uint32_t period = (moving || brake_report_due) ? 100u : 1000u;
+    static uint16_t reported_rear_x10;
+    uint16_t rear_x10 = rear_speed_x10();
+    bool rear_changed = rear_x10 > reported_rear_x10 + 4u || rear_x10 + 4u < reported_rear_x10;
+    uint32_t period = (moving || brake_report_due || rear_decel > 0.0f || rear_changed) ? 100u : 1000u;
     if (command_pending || board_ms - brake_report_at < period)
         return;
     p2_frame_t f;
@@ -524,14 +610,14 @@ static void rear_state_report(void) {
     p2_put16(f.data + 4, forward_speed_x10);
     p2_put16(f.data + 6, brake_angle_x10(brake_pos));
     p2_put16(f.data + 8, brake_angle_x10(brake_target));
-    p2_put16(f.data + 10, rear_speed_x10());
-    f.data[12] = (forward_seen && board_ms - forward_ok_at < RX_LINK_MS ? 1u : 0) |
-                 (moving ? 2u : 0) | (forward_stop ? 4u : 0) |
-                 (moving && brake_target < brake_pos ? 8u : 0);
+    p2_put16(f.data + 10, rear_x10); /* may reach 1100 (catching up) */
+    f.data[12] = (rear_fresh ? 1u : 0) | (moving ? 2u : 0) | (forward_stop ? 4u : 0) |
+                 (moving && brake_target < brake_pos ? 8u : 0) | 16u /* [14..15] = gap */;
     f.data[13] = brake_source;
-    p2_put16(f.data + 14, (uint16_t)forward_seq);
+    p2_put16(f.data + 14, (uint16_t)(rear_gap * 10.0f + 0.5f)); /* gap 0.1 m */
     if (upstream(&f)) {
         brake_report_at = board_ms;
+        reported_rear_x10 = rear_x10;
         brake_report_due = moving;
     }
 }
@@ -551,12 +637,8 @@ static void brake_poll(void) {
         else
             brake_source = BRAKE_SRC_NONE;
     }
-    if (brake_selftest != SELFTEST_DONE) {
-        /* the sweep runs to completion before the automatic brake */
-    } else if (link && forward_stop) {
-        if (brake_target != (int32_t)BRAKE_STEPS || brake_source != BRAKE_SRC_STOP)
-            brake_set_target(BRAKE_STEPS, BRAKE_SRC_STOP);
-    }
+    (void)link;
+    rear_model_poll();
     uint32_t now = DWT->CYCCNT;
     uint32_t travel_ms = BRAKE_SELFTEST >= 2 ? 2000u : BRAKE_TRAVEL_MS;
     uint32_t interval = travel_ms * 72000u / BRAKE_STEPS;

@@ -107,9 +107,10 @@ export function parseLinkFrame(type, source, payload) {
       linkOk: !!(flags & 1),
       moving: !!(flags & 2),
       frontStop: !!(flags & 4),
-      releasing: !!(flags & 8), // 모터가 0°로 돌아가는 중
+      releasing: !!(flags & 8), // 모터가 0°로 돌아가는 중 (rearSpeedX10은 0..1100까지 올 수 있다)
       source: ({ 3: 'brake', 4: 'stop', 5: 'selftest' })[payload.getUint8(13)] ?? null, // 0 없음(null), 3 앞차 브레이크(페달), 4 앞차 정지, 5 전원 자가 점검
-      forwardSeq: payload.getUint16(14, true),
+      fresh: !!(flags & 1), // 1.5초 안에 광 프레임이 있었다
+      gapM: flags & 16 ? payload.getUint16(14, true) / 10 : null, // bit4: [14..15] = #2 추정 간격(0.1 m)
     };
   }
   if (type === TX_REFERENCE && source === 1) {

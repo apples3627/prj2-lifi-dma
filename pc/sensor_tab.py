@@ -136,6 +136,9 @@ class SensorTab(QtWidgets.QWidget):
 
             front, rear = rs["front_speed_x10"], rs["rear_speed_x10"]
             kmh = "-" if rear is None else f"{rear * 0.08:.1f} km/h"
+            gap = rs.get("gap_m")
+            gap_text = "-" if gap is None else f"{gap:.1f} m"
+            link_text = "광 링크 정상(1.5초)" if rs.get("fresh") else "광 링크 끊김(1.5초)"
             if rs["releasing"]:
                 motion = "해제 중"
             elif rs["moving"]:
@@ -147,12 +150,11 @@ class SensorTab(QtWidgets.QWidget):
             extra = [motion]
             if rs["front_stop"]:
                 extra.append("앞차 정지")
-            if not rs["link_ok"]:
-                extra.append("광 링크 끊김")
             source = {0: "없음", 3: "앞차 브레이크", 4: "앞차 정지", 5: "전원 자가 점검"}.get(rs["source"], str(rs["source"]))
             self.values["rear"].setText(
-                f"앞차 속도 {pct(front)} · 뒷차 속도 {pct(rear)} ({kmh})\n"
-                f"브레이크 {rs['brake_angle_x10'] / 10:.1f}° / 목표 "
+                f"앞차 속도 {pct(front)} · 뒷차 속도 {pct(rear)} ({kmh}) · 간격 {gap_text}\n"
+                f"{link_text} · "
+                f"각도 {rs['brake_angle_x10'] / 10:.1f}° / 목표 "
                 f"{rs['brake_target_x10'] / 10:.1f}°\n"
                 + " · ".join(extra)
                 + f" · 출처 {source}\n"

@@ -1,5 +1,7 @@
 # 웹 개발자에게 붙여넣을 프롬프트 (브레이크 페달 변경분만)
 
+> **이후 변경**: 뒷차 속도·간격은 #2의 뒷차 모델이 계산하며 REAR_STATE [14..15]는 forward_seq가 아니라 간격(0.1 m)이다. 최신 웹 변경은 [WEB_UPDATE_PROMPT_AEB.md](WEB_UPDATE_PROMPT_AEB.md)를 따른다.
+
 아래 `---` 사이를 그대로 전달한다. 첨부: 최신 `web/link-monitor.js`.
 
 ---
