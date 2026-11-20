@@ -88,6 +88,8 @@ payload `<IBBH`: command_id, state, reason, applied_epoch.
 3. 모드마다 반복: **SET_MODE mode=0 또는 1** → APPLIED 후 1~2초 버림 → 5초 이상 METRICS 수집. 순서 효과를 줄이려면 OFF→ON→ON→OFF처럼 번갈아 한다.
 4. **SET_TEST mode=0**: 속도 제어로 돌아간다. #1은 곧바로(연속 송신이 기본이므로 한 프레임 안에, `TX_INTERVAL_MS=1000` 빌드면 1초 안에) 현재 속도를 다시 보낸다.
 
+> SET_TEST 동안 #2는 브레이크를 0° ↔ 90°로 계속 왕복시키므로(REAR_STATE source 5, 뒷차 브레이크 모델은 일시 정지, SET_TEST mode=0이면 재개) 스텝모터 부하가 DMA ON/OFF 두 모드의 CPU 수치에 모두 들어간다. STP 펄스는 TIM1_CH1이 만든다(DMA ON 하드웨어 burst, OFF update 인터럽트). 이 구간의 REAR_STATE 각도는 시험용 왕복이므로 브레이크 표시로 해석하지 않는다.
+
 > 기본 광 속도는 High(4 kbit/s, 프레임 72 ms)이고 #1은 프레임을 연속 송신하므로(`TX_INTERVAL_MS` 기본 0) TX_REFERENCE와 RX_CANDIDATE는 초당 약 14개씩 들어온다. 웹은 그 빈도를 전제로 갱신한다. 속도는 SET_RATE로 바꿀 수 있다.
 
 ### METRICS (type 0x30, 노드마다 1초에 한 쌍)

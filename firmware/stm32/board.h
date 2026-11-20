@@ -35,4 +35,7 @@ void optical_start(const uint8_t *packet, uint8_t rate);
 bool optical_busy(void);
 void optical_stop(void);
 void board_error(uint32_t reason);
+#if NODE == 2
+void brake_step_irq(void); /* TIM1 update, one STP pulse done (IRQ mode) */
+#endif
 #endif

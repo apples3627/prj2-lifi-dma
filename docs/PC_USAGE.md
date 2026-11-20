@@ -61,6 +61,7 @@ python -m pc.dashboard --port /dev/cu.usbmodemXXXX --baud 500000 --no-auto
 4.각 구간 settle0.5s, 측정5s. settle에 걸친 첫1초 CPU report는 comparison에서 제외한다.
 5.STOP→1.2s tail wait→최종 BER/missing 수집→별도20ms trigger 진단.
 6.12개 구간 이후 baseline 재보정. 처음/끝 차이가2%를 넘거나 유효 node CPU window가 빠지면 실패/부분 보고서로 표시한다.
+(참고) 비교 중 #2의 스텝모터 브레이크는 0° ↔ 90°를 계속 왕복하며 STP 펄스를 TIM1이 만든다(DMA ON은 하드웨어 burst, OFF는 update 인터럽트). 따라서 #2의 CPU 수치에 스텝모터 부하가 DMA/IRQ 차이로 포함된다.
 7.PRBS OFF, DMA ON, AMC ON으로 돌아가고 보고서를 저장한다.
 
 초기 설계의75~90초보다 tail wait/재보정/ACK 경계가 추가되어 **약100~125초**를 예상한다. 센서·명령 응답 상태에 따라 달라진다.5분 발표에서는 약2분 자동 비교 후 모드/빛 차단/주변광 변화를 시연하는 구성이 가능하다.

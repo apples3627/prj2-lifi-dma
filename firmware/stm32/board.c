@@ -697,7 +697,11 @@ void optical_start(const uint8_t *packet, uint8_t rate) {
     (void)rate;
 #endif
 }
-void TIM1_UP_IRQHandler(void) {}
+void TIM1_UP_IRQHandler(void) {
+#if NODE == 2
+    brake_step_irq();
+#endif
+}
 void TIM3_IRQHandler(void) {
 #if NODE == 3
     if (TIM3->SR & TIM_SR_UIF) {
@@ -768,19 +772,33 @@ bool board_init(void) {
      * STP D7/PA8, DIR D6/PB10, EN D5/PB4 - all 5 V tolerant. COM to +5 V:
      * open-drain, released (inactive) at boot. BRAKE_COM_GND=1: push-pull,
      * low (inactive). PB4 is free because AFIO keeps JTAG off. */
+    /* STP is TIM1_CH1 (PA8): pulses come from the timer, PWM mode 2 so the
+     * pulse sits at the end of each period and the line is idle whenever
+     * the counter stops at 0. COM -> +5 V: open-drain, active low (CC1P). */
+    RCC->APB2ENR |= RCC_APB2ENR_TIM1EN;
+    TIM1->CR1 = 0;
+    TIM1->PSC = 71; /* 1 MHz: periods and pulse widths in microseconds */
+    TIM1->ARR = 999;
+    TIM1->CCR1 = 1000;
+    TIM1->CCMR1 = (7u << 4) | TIM_CCMR1_OC1PE;
 #if defined(BRAKE_COM_GND) && BRAKE_COM_GND
+    TIM1->CCER = TIM_CCER_CC1E;
     GPIOB->BRR = (1u << 4) | (1u << 10);
-    GPIOA->BRR = 1u << 8;
     gpio_config(GPIOB, 4, 2);
     gpio_config(GPIOB, 10, 2);
-    gpio_config(GPIOA, 8, 2);
+    gpio_config(GPIOA, 8, 10); /* AF push-pull, 2 MHz */
 #else
+    TIM1->CCER = TIM_CCER_CC1E | TIM_CCER_CC1P;
     GPIOB->BSRR = (1u << 4) | (1u << 10);
-    GPIOA->BSRR = 1u << 8;
     gpio_config(GPIOB, 4, 6); /* open-drain output, 2 MHz */
     gpio_config(GPIOB, 10, 6);
-    gpio_config(GPIOA, 8, 6);
+    gpio_config(GPIOA, 8, 14); /* AF open-drain, 2 MHz */
 #endif
+    TIM1->BDTR = TIM_BDTR_MOE;
+    TIM1->EGR = TIM_EGR_UG;
+    TIM1->SR = 0;
+    NVIC_SetPriority(TIM1_UP_IRQn, 2);
+    NVIC_EnableIRQ(TIM1_UP_IRQn);
 #endif
 #if NODE == 3
     RCC->APB1ENR |= RCC_APB1ENR_USART3EN;

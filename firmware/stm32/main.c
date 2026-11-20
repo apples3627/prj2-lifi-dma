@@ -463,8 +463,15 @@ static int32_t brake_cmd; /* latest requested steps from the front brake */
 enum { SELFTEST_WAIT = 0, SELFTEST_UP, SELFTEST_DOWN, SELFTEST_DONE };
 static uint8_t brake_selftest = BRAKE_SELFTEST ? SELFTEST_WAIT : SELFTEST_DONE;
 enum { BRAKE_STP_PIN = 8, BRAKE_DIR_PIN = 10, BRAKE_EN_PIN = 4 }; /* PA8, PB10, PB4 */
-static int32_t brake_pos, brake_target;
-static uint32_t brake_step_at, brake_report_at;
+static volatile int32_t brake_pos, brake_target;
+/* Step engine: TIM1 drives STP. DMA ON: hardware bursts of up to
+ * BRAKE_BURST pulses (one-pulse mode + repetition counter, no CPU per
+ * step). DMA OFF: TIM1 update interrupt per pulse. */
+enum { BRAKE_BURST = 32 };
+static volatile bool stepping, step_irq_mode;
+static volatile int8_t step_dir;
+static uint8_t burst_n;
+static uint32_t brake_report_at;
 static bool brake_dir_up;
 static uint8_t brake_source;
 /* Last valid forward speed frame: speed in 0.1 % (0xFFFF = none). */
@@ -594,8 +601,8 @@ static void rear_model_poll(void) {
     rear_v += (acc - dec) * dt;
     rear_v = rear_v < 0.0f ? 0.0f : rear_v > REAR_V_MAX ? REAR_V_MAX : rear_v;
     rear_decel = dec;
-    if (brake_selftest != SELFTEST_DONE)
-        return;
+    if (brake_selftest != SELFTEST_DONE || test_pattern)
+        return; /* test mode: brake_poll sweeps the motor instead */
     if (!rear_fresh) { /* no information: the brake is not used */
         brake_cmd = 0;
         if (brake_target)
@@ -652,25 +659,69 @@ static void brake_poll(void) {
     }
     (void)link;
     rear_model_poll();
-    uint32_t now = DWT->CYCCNT;
-    uint32_t travel_ms = BRAKE_SELFTEST >= 2 ? 2000u : BRAKE_TRAVEL_MS;
-    uint32_t interval = travel_ms * 72000u / BRAKE_STEPS;
-    if (brake_pos != brake_target && now - brake_step_at >= interval) {
+    /* DMA comparison (SET_TEST): PRBS frames carry no pedal, so sweep the
+     * brake 0 <-> 90 deg to keep the motor load in both measured modes. */
+    if (test_pattern && brake_selftest == SELFTEST_DONE && !stepping && brake_pos == brake_target)
+        brake_set_target(brake_pos ? 0 : (int32_t)BRAKE_STEPS, BRAKE_SRC_SELFTEST);
+    if (stepping && !step_irq_mode && !(TIM1->CR1 & TIM_CR1_CEN)) {
+        brake_pos += step_dir * burst_n; /* hardware burst finished */
+        stepping = false;
+        brake_report_due = true;
+    }
+    if (!stepping && brake_pos != brake_target) {
         bool up = brake_target > brake_pos;
         if (up != brake_dir_up) {
             brake_dir_up = up;
             brake_line(GPIOB, BRAKE_DIR_PIN, up != (BRAKE_DIR_INVERT != 0));
             board_delay_us(20); /* DIR setup before the step edge */
         }
-        brake_line(GPIOA, BRAKE_STP_PIN, true);
-        board_delay_us(BRAKE_PULSE_US);
-        brake_line(GPIOA, BRAKE_STP_PIN, false);
-        brake_step_at = now;
-        brake_pos += up ? 1 : -1;
-        brake_report_due = true;
+        uint32_t travel_ms = BRAKE_SELFTEST >= 2 ? 2000u : BRAKE_TRAVEL_MS;
+        uint32_t period = travel_ms * 1000u / BRAKE_STEPS; /* us */
+        if (period < 2u * BRAKE_PULSE_US)
+            period = 2u * BRAKE_PULSE_US;
+        int32_t left = up ? brake_target - brake_pos : brake_pos - brake_target;
+        step_dir = up ? 1 : -1;
+        TIM1->CR1 = 0;
+        TIM1->DIER = 0;
+        TIM1->ARR = period - 1u;
+        TIM1->CCR1 = period - BRAKE_PULSE_US; /* PWM2: pulse at the period end */
+        TIM1->CNT = 0;
+        if (board_mode) {
+            burst_n = (uint8_t)(left > BRAKE_BURST ? BRAKE_BURST : left);
+            TIM1->RCR = burst_n - 1u;
+            TIM1->EGR = TIM_EGR_UG; /* load ARR/CCR1/RCR, URS keeps UIF clear */
+            TIM1->SR = 0;
+            step_irq_mode = false;
+            stepping = true;
+            TIM1->CR1 = TIM_CR1_URS | TIM_CR1_OPM | TIM_CR1_CEN;
+        } else {
+            TIM1->RCR = 0;
+            TIM1->EGR = TIM_EGR_UG;
+            TIM1->SR = 0;
+            step_irq_mode = true;
+            stepping = true;
+            TIM1->DIER = TIM_DIER_UIE;
+            TIM1->CR1 = TIM_CR1_URS | TIM_CR1_CEN;
+        }
     }
     brake_line(GPIOB, BRAKE_EN_PIN, BRAKE_EN_FREE && brake_pos == 0 && brake_target == 0);
     rear_state_report();
+}
+/* DMA OFF: one interrupt per STP pulse; stop on target or reversal. */
+void brake_step_irq(void) {
+    if (!(TIM1->SR & TIM_SR_UIF))
+        return;
+    TIM1->SR = ~TIM_SR_UIF;
+    if (!step_irq_mode || !stepping)
+        return;
+    brake_pos += step_dir;
+    brake_report_due = true;
+    int32_t pos = brake_pos, target = brake_target;
+    if (pos == target || (step_dir > 0) != (target > pos)) {
+        TIM1->CR1 = 0; /* stopped right after an update: CNT = 0, line idle */
+        TIM1->DIER = 0;
+        stepping = false;
+    }
 }
 static void demodulated(const uint8_t *body, uint32_t start, uint8_t spc, bool inverse, void *ctx) {
     (void)ctx;

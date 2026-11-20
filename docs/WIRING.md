@@ -151,7 +151,7 @@ Nucleo PB6은 GPIO CS이며 SPI hardware NSS PA4와 다르다. Uno D10은 반드
 ```
  Nucleo #2                    브레이크 모듈 (옵토 입력)            모터
  5V 핀 (또는 모듈 논리 전원) ─ COM
- D7 / PA8  ─────────────────  STP     (open-drain, 0 = 활성)
+ D7 / PA8  ─────────────────  STP     (TIM1_CH1, open-drain, 0 = 활성)
  D6 / PB10 ─────────────────  DIR     (open-drain, 0 = 활성)
  D5 / PB4  ─────────────────  EN      (open-drain, 기본은 항상 비활성)
                               모터 전원 입력 ─── 외부 전원 (+/−)   (Nucleo 5V와 묶지 않는다)
@@ -160,6 +160,7 @@ Nucleo PB6은 GPIO CS이며 SPI hardware NSS PA4와 다르다. Uno D10은 반드
 - 기본 배선은 **COM → +5 V**다. STM32 핀은 open-drain이며 입력을 LOW로 당기면 활성(옵토 LED 켜짐)이다. 세 핀 모두 5 V 허용 핀이다.
 - 모터 전원은 외부 전원에서 모듈로만 공급한다. COM을 Nucleo 5V에서 가져올 때 모듈 논리 쪽 GND는 필요 없지만, 외부 전원을 Nucleo 5V에 묶으면 안 된다.
 - 모듈 매뉴얼에서 COM을 **GND**에 연결하라고 하면(common cathode) `BRAKE_COM_GND=1 sh scripts/flash_stm32.sh 2`로 빌드/업로드한다. 핀이 push-pull, active high(3.3 V)가 되므로 모듈 입력이 3.3 V를 받는지 확인한다.
+- STP 생성: STP(D7/PA8)는 **TIM1_CH1**이 출력한다(1 MHz, 펄스는 스텝 주기 끝, COM → +5 V면 AF open-drain active low, `BRAKE_COM_GND=1`이면 AF push-pull active high). 배선은 이전과 같다. DMA ON에서는 하드웨어가 최대 32펄스 burst를, DMA OFF에서는 펄스마다 TIM1 update 인터럽트를 쓴다.
 - 타이밍: STP 펄스 `BRAKE_PULSE_US`(기본 50 µs), 방향이 바뀔 때 첫 펄스 20 µs 전에 DIR을 설정한다. 기본은 EN을 활성화하지 않는다(드라이버 상시 활성, holding torque).
 - 위치 센서(홈 센서)가 없다. **전원을 켤 때 브레이크가 기계적으로 풀린 위치(0°)여야 한다.**
 - 브레이크 행정은 90°이며 `BRAKE_PULSES_90`(기본 50) 펄스다. 50 = full step(1.8°/펄스). 모듈의 마이크로스텝 스위치를 1/2, 1/4, 1/8로 두었다면 100, 200, 400을 쓴다. 해상도는 90° / `BRAKE_PULSES_90`이다.
@@ -190,6 +191,8 @@ BRAKE_PULSE_US=200 sh scripts/flash_stm32.sh 2   # STP 펄스 폭(기본 50 µs)
   | STP | 평소 3.5~5 V, 음의 펄스가 0.1~0.4 V까지. 폭 50 µs, 주기 1 ms, 브레이크가 움직이는 약 0.4초 동안만 | 200 µs 펄스를 5 ms마다 계속 |
   | DIR | 90° 쪽으로 갈 때 low, 돌아올 때 high. 첫 펄스 20 µs 전에 설정 | 0.25 Hz 사각파(같은 규칙) |
   | EN | 상시 high 3.5~5 V | 상시 high 3.5~5 V |
+
+  STP 펄스의 모양(폭, 주기, 전압)은 타이머 생성으로 바뀌어도 위 표와 같다. DMA 비교(SET_TEST) 중에는 브레이크가 0° ↔ 90°를 계속 왕복하므로 STP 펄스가 약 0.4초 단위로 계속 나온다.
 
   STP가 평소에도 평평한 약 0 V이거나 노이즈가 많으면 COM의 +5 V가 입력에 닿지 않는 것이다(COM 선을 확인하고, COM을 다른 5 V 전원에서 가져오면 GND를 공유한다).
 
