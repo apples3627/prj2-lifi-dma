@@ -71,8 +71,9 @@ payload `<IBBH`: command_id, state, reason, applied_epoch.
 | 0 PENDING | #3이 받았고 #1/#2 적용을 기다리는 중 | 계속 대기 |
 | 1 APPLIED | #1, #2, #3 모두 적용 완료 | `run`이 내 run이고 `applied_epoch == target_epoch`이면 완료 |
 | 2 FAILED, reason 1 | 다른 명령(#3 자동 속도 조절 등) 진행 중 | 약 1초 뒤 **같은 command_id**로 재전송 |
-| 2 FAILED, reason 2 | #1/#2가 14초 안에 응답하지 않음 | 중단. #1/#2 연결과 HELLO 확인 |
+| 2 FAILED, reason 2 | #1/#2가 14초 안에 응답하지 않음 | 중단. #1/#2 HELLO가 들어오는지, #1 PA9/PA10 ↔ #3 PB11/PB10과 #2 PA9/PA10 ↔ #3 PA10/PA9 교차 배선, 공통 GND 확인 |
 
+- #3은 명령을 #1/#2에 보낸 뒤 각 보드의 APPLIED ACK가 올 때까지 300ms마다 다시 보낸다. 전환 후 재개(START)도 두 보드가 ACK할 때까지 최대 3초 동안 다시 보낸다. 그래서 UART 프레임 한두 개가 빠져도 전환이 끝난다. reason 2는 보드 하나가 14초 내내 응답하지 않은 경우, 즉 배선·전원·펌웨어 문제다.
 - APPLIED가 4초(CALIBRATE는 20초) 안에 오지 않으면 같은 바이트를 다시 보낸다. 3번까지 시도한다.
 - #1, #2, #3의 HELLO(type 0x01, source 1~3)가 모두 1초 주기로 들어오는 상태에서만 보낸다. 노드 하나가 없으면 FAILED reason 2가 된다.
 - #3 보드의 B1 짧게 누르기와 #3 자동 속도 조절(AMC)도 같은 경로로 명령을 만든다. 이때 ACK의 command_id는 0x80000000 이상이므로 웹 페이지 명령과 구분해 무시한다. 현재 모드는 프레임 header `flags` bit0(1=DMA)로 확인한다.

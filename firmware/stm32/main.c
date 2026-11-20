@@ -22,6 +22,34 @@ static unsigned cal_index;
 static prj2_cpu_window_t cal_samples[3];
 static prj2_probe_snapshot_t cal_previous;
 static uint8_t command_mask;
+#if NODE == 3
+/* #3 -> #1/#2 control is retried until each child ACKs it: a lost forward
+ * or a lost child ACK otherwise stalls the switch until the 14 s timeout.
+ * Children answer a repeated ID with PENDING or APPLIED, never re-applying. */
+#define CHILD_RETRY_MS 300u
+#define RESUME_WINDOW_MS 3000u
+static uint32_t forward_at, resume_id, resume_at, resume_started;
+static uint8_t resume_mask;
+static bool resume_active;
+static p2_frame_t resume_frame;
+static void forward_missing(const p2_frame_t *f, uint8_t acked) {
+    for (unsigned link = 0; link < 2; link++)
+        if (!(acked & (1u << link)))
+            uart_send(link, f); /* a full queue is covered by the next retry */
+}
+static void resume_poll(void) {
+    if (!resume_active || command_pending)
+        return;
+    if (resume_mask == 3 || board_ms - resume_started >= RESUME_WINDOW_MS) {
+        resume_active = false;
+        return;
+    }
+    if (board_ms - resume_at >= CHILD_RETRY_MS) {
+        resume_at = board_ms;
+        forward_missing(&resume_frame, resume_mask);
+    }
+}
+#endif
 static bool reference_valid = true;
 static void process_frame(unsigned link, p2_frame_t *f);
 static void send_metrics(bool is_diag);
@@ -608,8 +636,9 @@ static void receive_command(p2_frame_t *f) {
 #if NODE == 3
     command.source = 3;
     command.seq = sequences[P2_CONTROL]++;
-    uart_send(0, &command);
-    uart_send(1, &command);
+    resume_active = false; /* a new command supersedes the previous resume */
+    forward_missing(&command, 0);
+    forward_at = board_ms;
 #endif
     ack(id, P2_ACK_PENDING, 0);
 }
@@ -631,8 +660,13 @@ static void command_poll(void) {
             return;
 #endif
 #if NODE == 3
-        if (command_mask != 3)
+        if (command_mask != 3) {
+            if (board_ms - forward_at >= CHILD_RETRY_MS) {
+                forward_at = board_ms;
+                forward_missing(&command, command_mask);
+            }
             return;
+        }
 #elif NODE == 2
         if (board_ms - command_started < 320)
             return;
@@ -686,12 +720,16 @@ static void command_poll(void) {
 #if NODE == 3
     paused = op == P2_STOP;
     if (!paused) {
-        p2_frame_t resume = command;
-        p2_put32(resume.data, command_id ^ 0x40000000u);
-        resume.data[4] = P2_START;
-        resume.epoch = epoch;
-        uart_send(0, &resume);
-        uart_send(1, &resume);
+        resume_frame = command;
+        resume_id = command_id ^ 0x40000000u;
+        p2_put32(resume_frame.data, resume_id);
+        resume_frame.data[4] = P2_START;
+        resume_frame.epoch = epoch;
+        resume_frame.seq = sequences[P2_CONTROL]++;
+        resume_mask = 0;
+        resume_active = true;
+        resume_started = resume_at = board_ms;
+        forward_missing(&resume_frame, 0);
     }
 #endif
 }
@@ -707,10 +745,16 @@ static void process_frame(unsigned link, p2_frame_t *f) {
         wave_wait = false;
     }
 #elif NODE == 3
-    if (f->type == P2_ACK && f->length == 8 && command_pending && p2_u32(f->data) == command_id &&
-        f->data[4] == P2_ACK_APPLIED) {
-        command_mask |= 1u << link;
-        return;
+    if (f->type == P2_ACK && f->length == 8 && f->data[4] == P2_ACK_APPLIED && link < 2) {
+        uint32_t id = p2_u32(f->data);
+        if (command_pending && id == command_id) {
+            command_mask |= 1u << link;
+            return;
+        }
+        if (resume_active && id == resume_id) {
+            resume_mask |= 1u << link;
+            return;
+        }
     }
     if (f->type == P2_HELLO || f->type == P2_METRICS || f->type == P2_ERROR) {
         if (f->type == P2_METRICS && (f->source == 1 || f->source == 2) && f->run == run_id &&
@@ -985,6 +1029,7 @@ int main(void) {
         wave_poll();
 #else
         priority_poll();
+        resume_poll();
         references_poll();
         fft_poll();
         automatic_rate();

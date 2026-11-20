@@ -61,7 +61,7 @@ FFT는 DC 제거→periodic Hann→radix2 Q15 twiddle, 단계별 /2 scaling,129b
 
 ## 전환과 자동 시험
 
-PC command는 #3에서 두 노드에 전달한다. #1은 진행 frame을 마치고 TX_DONE까지 배출한다. #2는 최대 Low 프레임을 받을320ms 여유를 둔다. UART 큐/TC와 SPI cell을 drain한 뒤 mover를 바꾸고 새 epoch를 적용한다. #3은 두 APPLIED ACK를 받은 뒤 자기 mover를 바꾸고 PC에 APPLIED를 보내며 child START 명령으로 송신을 재개한다. 진행 중인 명령의 중복 ID는 PENDING, 마지막 적용 ID는 APPLIED로 응답한다. 실패는 reason/timeout으로 전달한다.
+PC command는 #3에서 두 노드에 전달한다. #1은 진행 frame을 마치고 TX_DONE까지 배출한다. #2는 최대 Low 프레임을 받을320ms 여유를 둔다. UART 큐/TC와 SPI cell을 drain한 뒤 mover를 바꾸고 새 epoch를 적용한다. #3은 두 APPLIED ACK를 받을 때까지 ACK가 없는 노드에 같은 명령을 300ms마다 다시 보내고, 둘 다 받은 뒤 자기 mover를 바꾸고 PC에 APPLIED를 보내며 child START 명령으로 송신을 재개한다. START도 두 노드의 ACK가 올 때까지 최대3초 동안 300ms마다 다시 보낸다. 진행 중인 명령의 중복 ID는 PENDING, 마지막 적용 ID는 APPLIED로 응답한다. 실패는 reason/timeout으로 전달한다.
 
 STOP은 새 epoch를 만들거나 ledger를 지우지 않고 광 송출·sampling을 정지한다. PC는 STOP ACK 후1.2초 기다린 뒤 GET_STATUS로 마지막 frame 누락까지 수집한다. 다음 SET_MODE/SET_RATE가 새로운 epoch를 시작한다. 이 tail 과정이 없으면 마지막 누락 frame을 놓칠 수 있다.
 
