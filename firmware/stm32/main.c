@@ -467,10 +467,21 @@ static volatile int32_t brake_pos, brake_target;
 /* Step engine: TIM1 drives STP. DMA ON: hardware bursts of up to
  * BRAKE_BURST pulses (one-pulse mode + repetition counter, no CPU per
  * step). DMA OFF: TIM1 update interrupt per pulse. */
-enum { BRAKE_BURST = 32 };
+enum { BRAKE_BURST = 32, BRAKE_RAMP_BURST = 4 };
 static volatile bool stepping, step_irq_mode;
 static volatile int8_t step_dir;
 static uint8_t burst_n;
+/* Trapezoid ramp: start/stop at 4x the cruise step period over the first and
+ * last 10 % of the travel, so a loaded motor does not miss steps. */
+static volatile uint32_t move_done, step_pmin;
+static uint32_t ramp_period(uint32_t done, uint32_t left) {
+    uint32_t pmin = step_pmin, pstart = 4u * pmin;
+    uint32_t ramp = BRAKE_STEPS / 10 ? BRAKE_STEPS / 10 : 1u;
+    uint32_t k = done < left ? done : left;
+    if (k >= ramp)
+        return pmin;
+    return pstart - (pstart - pmin) * k / ramp;
+}
 static uint32_t brake_report_at;
 static bool brake_dir_up;
 static uint8_t brake_source;
@@ -665,21 +676,29 @@ static void brake_poll(void) {
         brake_set_target(brake_pos ? 0 : (int32_t)BRAKE_STEPS, BRAKE_SRC_SELFTEST);
     if (stepping && !step_irq_mode && !(TIM1->CR1 & TIM_CR1_CEN)) {
         brake_pos += step_dir * burst_n; /* hardware burst finished */
+        move_done += burst_n;
         stepping = false;
         brake_report_due = true;
     }
+    if (!stepping && brake_pos == brake_target)
+        move_done = 0; /* at rest: the next move starts slowly again */
     if (!stepping && brake_pos != brake_target) {
         bool up = brake_target > brake_pos;
+        if (up != brake_dir_up)
+            move_done = 0; /* reversing: ramp up from the slow period */
         if (up != brake_dir_up) {
             brake_dir_up = up;
             brake_line(GPIOB, BRAKE_DIR_PIN, up != (BRAKE_DIR_INVERT != 0));
             board_delay_us(20); /* DIR setup before the step edge */
         }
         uint32_t travel_ms = BRAKE_SELFTEST >= 2 ? 2000u : BRAKE_TRAVEL_MS;
-        uint32_t period = travel_ms * 1000u / BRAKE_STEPS; /* us */
-        if (period < 2u * BRAKE_PULSE_US)
-            period = 2u * BRAKE_PULSE_US;
+        uint32_t pmin = travel_ms * 1000u / BRAKE_STEPS; /* us */
+        if (pmin < 2u * BRAKE_PULSE_US)
+            pmin = 2u * BRAKE_PULSE_US;
+        step_pmin = pmin;
         int32_t left = up ? brake_target - brake_pos : brake_pos - brake_target;
+        uint32_t period = ramp_period(move_done, (uint32_t)left);
+        bool ramping = period > pmin;
         step_dir = up ? 1 : -1;
         TIM1->CR1 = 0;
         TIM1->DIER = 0;
@@ -687,7 +706,12 @@ static void brake_poll(void) {
         TIM1->CCR1 = period - BRAKE_PULSE_US; /* PWM2: pulse at the period end */
         TIM1->CNT = 0;
         if (board_mode) {
-            burst_n = (uint8_t)(left > BRAKE_BURST ? BRAKE_BURST : left);
+            int32_t cap = ramping ? BRAKE_RAMP_BURST : BRAKE_BURST;
+            /* do not run a fast burst into the deceleration zone */
+            int32_t ramp_left = left - (int32_t)(BRAKE_STEPS / 10);
+            if (!ramping && ramp_left > 0 && ramp_left < cap)
+                cap = ramp_left;
+            burst_n = (uint8_t)(left > cap ? cap : left);
             TIM1->RCR = burst_n - 1u;
             TIM1->EGR = TIM_EGR_UG; /* load ARR/CCR1/RCR, URS keeps UIF clear */
             TIM1->SR = 0;
@@ -701,7 +725,7 @@ static void brake_poll(void) {
             step_irq_mode = true;
             stepping = true;
             TIM1->DIER = TIM_DIER_UIE;
-            TIM1->CR1 = TIM_CR1_URS | TIM_CR1_CEN;
+            TIM1->CR1 = TIM_CR1_URS | TIM_CR1_ARPE | TIM_CR1_CEN; /* ISR reshapes ARR */
         }
     }
     brake_line(GPIOB, BRAKE_EN_PIN, BRAKE_EN_FREE && brake_pos == 0 && brake_target == 0);
@@ -715,13 +739,19 @@ void brake_step_irq(void) {
     if (!step_irq_mode || !stepping)
         return;
     brake_pos += step_dir;
+    move_done++;
     brake_report_due = true;
     int32_t pos = brake_pos, target = brake_target;
     if (pos == target || (step_dir > 0) != (target > pos)) {
         TIM1->CR1 = 0; /* stopped right after an update: CNT = 0, line idle */
         TIM1->DIER = 0;
         stepping = false;
+        return;
     }
+    uint32_t left = (uint32_t)(step_dir > 0 ? target - pos : pos - target);
+    uint32_t p = ramp_period(move_done, left); /* preloaded: next period */
+    TIM1->ARR = p - 1u;
+    TIM1->CCR1 = p - BRAKE_PULSE_US;
 }
 static void demodulated(const uint8_t *body, uint32_t start, uint8_t spc, bool inverse, void *ctx) {
     (void)ctx;
