@@ -8,7 +8,7 @@
 | 경로 | DMA ON | DMA OFF / IRQ |
 |---|---|---|
 | TX 센서 ADC | scan + circular DMA | 각 EOC에서 DR 읽기·scan index 증가 |
-| TX 광 chip | TIM3_UP 요청이 CCR1 preload에 다음 chip 기록 | TIM3 update ISR에서 같은 CCR1 preload 기록 |
+| TX 광 chip(NRZ에서는 bit당 1 chip) | TIM3_UP 요청이 CCR1 preload에 다음 chip 기록 | TIM3 update ISR에서 같은 CCR1 preload 기록 |
 | RX ADC | TIM3 trigger + ADC1 DMA1 Ch1 | 동일 trigger + ADC EOC ISR에서 DR→배열 |
 | 분석 LDR ADC | timer + DMA | 같은 timer + EOC ISR |
 | STM32 UART | RX circular DMA / TX DMA | RXNE / TXE 인터럽트 링버퍼 |

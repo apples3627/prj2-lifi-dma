@@ -27,11 +27,13 @@ static volatile uint32_t adc_generation[2];
 static bool adc_running;
 static prj2_dma_cursor_t adc_cursor;
 static uint32_t adc_period;
-static uint16_t chip_buffer[P2_OPTICAL_CHIPS];
-static volatile uint16_t chip_index;
 static volatile uint32_t optical_end;
 static volatile bool emitting, finishing;
-static uint32_t chip_ticks;
+#if NODE == 1 || NODE == 2
+static uint16_t chip_buffer[P2_OPTICAL_CHIPS];
+static volatile uint16_t chip_index;
+static uint32_t chip_ticks, chip_cycles; /* timer ticks (36 MHz) / CPU cycles per bit */
+#endif
 
 #define RX_SIZE 512u
 typedef struct {
@@ -295,7 +297,7 @@ void DMA1_Channel6_IRQHandler(void) {
         TIM1->DIER &= ~TIM_DIER_CC3DE;
         DMA1_Channel6->CCR = 0;
         finishing = true;
-        optical_end = DWT->CYCCNT + 2 * chip_ticks;
+        optical_end = DWT->CYCCNT + 2 * chip_cycles;
     }
 #else
     uart_dma_irq(6);
@@ -463,7 +465,7 @@ void DMA1_Channel3_IRQHandler(void) {
         TIM3->DIER &= ~TIM_DIER_UDE;
         DMA1_Channel3->CCR = 0;
         finishing = true;
-        optical_end = DWT->CYCCNT + 2 * chip_ticks;
+        optical_end = DWT->CYCCNT + 2 * chip_cycles;
     }
 #else
     if (DMA1->ISR & DMA_ISR_TEIF3)
@@ -743,9 +745,12 @@ bool optical_busy(void) { return emitting; }
 void optical_start(const uint8_t *packet, uint8_t rate) {
 #if NODE == 1 || NODE == 2
     optical_stop();
+    /* NRZ bit = 1/2/4 kbit/s -> 1 ms / 0.5 ms / 0.25 ms. The timer runs at
+     * 36 MHz (PSC = 1) so the 1 ms period fits the 16-bit ARR. */
     chip_ticks = 36000u >> (rate > 2 ? 0 : rate);
+    chip_cycles = 2u * chip_ticks;
     p2_optical_chips(packet, chip_buffer, (uint16_t)chip_ticks);
-    OPT_TIM->PSC = 0;
+    OPT_TIM->PSC = 1;
     OPT_TIM->ARR = chip_ticks - 1;
     OPT_TIM->CCMR1 = (6u << 4) | TIM_CCMR1_OC1PE;
     OPT_TIM->CCER = TIM_CCER_CC1E;
@@ -797,7 +802,7 @@ void TIM1_UP_IRQHandler(void) {
         else {
             TIM1->DIER = 0;
             finishing = true;
-            optical_end = DWT->CYCCNT + chip_ticks;
+            optical_end = DWT->CYCCNT + chip_cycles;
         }
     }
 #endif
@@ -816,16 +821,18 @@ void TIM3_IRQHandler(void) {
             dma_errors++;
     }
 #endif
-    if (NODE == 1 && (TIM3->SR & TIM_SR_UIF)) {
+#if NODE == 1
+    if (TIM3->SR & TIM_SR_UIF) {
         TIM3->SR = ~TIM_SR_UIF;
         if (chip_index < P2_OPTICAL_CHIPS)
             TIM3->CCR1 = chip_buffer[chip_index++];
         else {
             TIM3->DIER = 0;
             finishing = true;
-            optical_end = DWT->CYCCNT + chip_ticks;
+            optical_end = DWT->CYCCNT + chip_cycles;
         }
     }
+#endif
 }
 void TIM4_IRQHandler(void) { prj2_trigger_diag_irq_hook(); }
 void SysTick_Handler(void) {

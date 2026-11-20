@@ -6,7 +6,7 @@
 ```text
 Joystick / Analog temp / Encoder
             │
-      #1 NUCLEO TX ─── Manchester OOK 광 링크 ─── #2 NUCLEO RX
+      #1 NUCLEO TX ─── Manchester OOK 광 링크 ─── #2 NUCLEO RX   (현재 구현: NRZ OOK + PN9 whitening)
             │ UART1                            │ UART1
             │ 1 Mbaud, 양방향                   │ 1 Mbaud, 양방향
             └──── #3 USART3     #3 USART1 ───────┘
@@ -36,7 +36,7 @@ F103RB에는 DMA1의 고정 채널 7개가 있다. F4처럼 DMA stream, DMAMUX, 
 | STM32 UART | 1,000,000 baud, 8N1 | USART1 BRR=72(0x48), USART3 BRR=36(0x24) |
 | SPI | 562,500 SCK/s | #3 SPI1 APB2 /128, master, mode 0, 8bit, MSB first |
 | Uno USART0 | 500,000 baud, 8N1 | 16 MHz, U2X0=1, UBRR0=3, 이론 baud 오차 0% |
-| Low/Mid/High | 1/2/4 kbit/s | Manchester chip rate=2/4/8 kchip/s |
+| Low/Mid/High | 1/2/4 kbit/s | Manchester chip rate=2/4/8 kchip/s (현재 구현: NRZ OOK, 1 chip/bit = 1/2/4 kchip/s, STM32_IMPLEMENTATION 참조) |
 
 NUCLEO-F103RB의 HSE 연결은 보드 리비전과 솔더 브리지 상태에 의존한다. 시작 시 HSE/PLL ready timeout을 둔다. 72 MHz를 얻지 못하면 72 MHz 기반 성능 시험을 시작하지 않고 오류를 보고한다. Flash latency=2WS, prefetch 설정은 Step 3에서 포함한다. #1 ADC regular trigger는 TIM2_CC2(EXTSEL=011)이며 TIM2_TRGO가 아니다. TIM2 PSC=71, ARR=999, CCR2=500의 내부 compare event를 사용하고 PA1의 출력은 enable하지 않으므로 PA1 ADC 입력과 충돌하지 않는다. [S1–S3]
 
@@ -139,7 +139,7 @@ SRAM 예산 목표: #1 ≤12 KB, #2 ≤14 KB, #3 ≤15 KB의 전역/힙 없는 �
 
 ## 6. 광 패킷
 
-다중 바이트 정수는 little-endian, 각 byte는 MSB부터 전송한다. Manchester OOK 규칙: `0→01`, `1→10`. idle은 빛 OFF. 모든 필드(프리앰블 포함)를 Manchester로 인코딩한다.
+다중 바이트 정수는 little-endian, 각 byte는 MSB부터 전송한다. Manchester OOK 규칙: `0→01`, `1→10`. idle은 빛 OFF. 모든 필드(프리앰블 포함)를 Manchester로 인코딩한다. **현재 구현: NRZ OOK + PN9 whitening (STM32_IMPLEMENTATION 참조)**
 
 | 순서 | 필드 | bytes | 규칙 |
 |---|---|---:|---|
@@ -157,11 +157,11 @@ SRAM 예산 목표: #1 ≤12 KB, #2 ≤14 KB, #3 ≤15 KB의 전역/힙 없는 �
 
 일반 payload: `joystick_x:u16`, `joystick_y:u16`, `temp_raw:u16`, `encoder_count:i16`, `buttons:u16`, `sensor_seq:u16`, `tx_time_ms:u32` =16B. 온도는 센서 회로/저항값을 확인하기 전에는 °C로 허위 변환하지 않고 raw로 전달한다.
 
-35B×8=280 data bits, Manchester 560chips, 뒤에 8 dark chips guard. Low/Mid/High의 최대 프레임률은 약3.52/7.04/14.08 fps. 1 kHz 센서 수집과 무선 프레임 전송률은 별개이며, 각 광 프레임은 최신 센서 snapshot을 싣는다.
+35B×8=280 data bits, Manchester 560chips, 뒤에 8 dark chips guard(현재 구현: NRZ 280 bit chips + 8 dark guard = 288 chips, 약 288/144/72 ms, 최대 프레임률 약 3.47/6.94/13.89 fps). Low/Mid/High의 최대 프레임률은 약3.52/7.04/14.08 fps. 1 kHz 센서 수집과 무선 프레임 전송률은 별개이며, 각 광 프레임은 최신 센서 snapshot을 싣는다.
 
 TX는 전송 전에 같은 payload와 optical_seq를 담은 `TX_REFERENCE`를 UART 송신 큐에 넣고 광 프레임을 시작한다. 광 송출이 끝나면 `TX_DONE`을 보낸다. UART 큐가 찼을 때는 유선 송신 실패를 기록하며 광 송신은 계속한다. #3은 같은 run·epoch·optical_seq의 참조가 있는 수신 프레임을 BER에 사용한다.
 
-RX는 preamble로 저/고 레벨과 chip 위상을 추정하고 sync를 검출한다. 채널 극성이 반대면 보정한다. bit/칩 중심의 여러 ADC 표본을 평균하고 Manchester 전이 유효성을 검사한다. CRC가 실패해도 **고정 길이 raw payload 후보**를 #3에 전달한다. 손상된 header 때문에 run/epoch/seq를 신뢰할 수 없는 후보는 BER에 강제로 포함하지 않는다. 후보 프레임은 광 헤더의 run·epoch·optical_seq가 송신 참조와 일치할 때 비교한다.
+RX는 preamble로 저/고 레벨과 chip 위상을 추정하고 sync를 검출한다. 채널 극성이 반대면 보정한다. bit/칩 중심의 여러 ADC 표본을 평균하고 Manchester 전이 유효성을 검사한다(현재 구현: NRZ OOK + PN9 whitening, STM32_IMPLEMENTATION 참조). CRC가 실패해도 **고정 길이 raw payload 후보**를 #3에 전달한다. 손상된 header 때문에 run/epoch/seq를 신뢰할 수 없는 후보는 BER에 강제로 포함하지 않는다. 후보 프레임은 광 헤더의 run·epoch·optical_seq가 송신 참조와 일치할 때 비교한다.
 
 TIM3 PWM mode1에서 CCR1=0은 OFF, CCR1=ARR+1은 ON. CCR preload의 1 update 지연을 반영한다: timer 정지→첫 chip CCR 기록→UDE=0에서 UG→둘째 chip preload→DMA 소스는 셋째 chip부터. 마지막에는 dark guard를 넣고 마지막 실제 출력이 끝나기 전 DMA TC만 보고 다음 프레임으로 바꾸지 않는다. 초기 UG는 광 출력·표본 계수 시작 전에 발생시킨다.
 
@@ -233,13 +233,13 @@ ADC는 매 sample을 #2에서 복조한다. FFT/SNR은 전송된 **연속 256점
 
 ## 9. SNR·FFT·적응형 속도
 
-#3은 TX 기준을 사용해 알려진 ON/OFF chip 중앙의 ADC 표본을 분류한다. RX_CANDIDATE의 start_sample_index는 첫 preamble Manchester chip의 시작 sample index이며, chip_period_q16은 #2가 추정한 samples/chip의 Q16.16 값이다. WAVE의 first_sample_index와 같은 ADC sample index 공간을 사용해 겹치는 snapshot을 정렬한다. `A=mean_on-mean_off`, `noise_power=(var_on+var_off)/2`, 균등 OOK의 `signal_power=A²/4`로 정하고 `SNR_dB=10log10(signal_power/noise_power)`를 출력한다. 이는 정의된 수광 샘플의 **OOK amplitude SNR 추정치**다. clipping, 표본 부족, noise_power=0이면 invalid/하한으로 표시하고 임의의 무한 SNR을 만들지 않는다. 광 기준과 파형을 정렬할 수 없는 snapshot은 SNR에 사용하지 않는다.
+#3은 TX 기준을 사용해 알려진 ON/OFF chip 중앙의 ADC 표본을 분류한다.(현재 구현: 송신된 whitening line bit의 중앙 50% 표본) RX_CANDIDATE의 start_sample_index는 첫 preamble Manchester chip의 시작 sample index이며, chip_period_q16은 #2가 추정한 samples/chip의 Q16.16 값이다(현재 구현: NRZ이므로 첫 preamble bit 시작 index와 samples/**bit**, STM32_IMPLEMENTATION 참조). WAVE의 first_sample_index와 같은 ADC sample index 공간을 사용해 겹치는 snapshot을 정렬한다. `A=mean_on-mean_off`, `noise_power=(var_on+var_off)/2`, 균등 OOK의 `signal_power=A²/4`로 정하고 `SNR_dB=10log10(signal_power/noise_power)`를 출력한다. 이는 정의된 수광 샘플의 **OOK amplitude SNR 추정치**다. clipping, 표본 부족, noise_power=0이면 invalid/하한으로 표시하고 임의의 무한 SNR을 만들지 않는다. 광 기준과 파형을 정렬할 수 없는 snapshot은 SNR에 사용하지 않는다.
 
 FFT는 N=256, DC 제거, Hann window, radix-2 fixed-point(Q15) 구현, 0..128bin, Δf=64,000/256=250Hz. MCU에 부동소수점 FPU가 없으므로 라이브러리 DSP 없이 직접 butterfly/고정 twiddle을 구현한다. FFT는 시각적 스펙트럼이며 이 값 하나로 절대 SNR을 계산하지 않는다.
 
 초기 속도 Low. 비교된 payload bits≥4096의 이동 윈도우에서 BER>1% 또는 missing>5%면 한 단계 내린다. 유효 윈도우3개 연속 BER<0.1%, missing=0, 포화 없음, 충분한 ON/OFF 분리이면 한 단계 올린다. downgrade는 최소 표본 미달이어도 연속 프레임 timeout/포화로 가능하다. 변경 후 2s hold-off. 수치는 **초기 제어 설정값**이며 키트 응답 실측 후 조정한다. LDR 급변은 재평가/승속 보류에 사용하고 조도만으로 SNR을 대신하지 않는다.
 
-수신은 PA6의 Fs를64k로 유지하므로 다음 속도의 chip 길이를 준비한다. #3→#2 PREPARE_RATE ACK→#1 PREPARE_RATE ACK→광 idle guard→COMMIT→새 epoch 순서다. 전환 중 경계는 BER 분모에서 제외하고 별도 transition 시간으로 보고한다. 이 구성은 **적응형 전송 속도**이며 coding rate/오류정정 코드를 바꾸지 않으므로 엄밀한 full AMC라고 주장하지 않는다. Manchester는 line coding이다. FEC 적응을 추가하면 payload 규격/대역폭/BER 전후 지표를 별도로 확장해야 한다.
+수신은 PA6의 Fs를64k로 유지하므로 다음 속도의 chip 길이를 준비한다. #3→#2 PREPARE_RATE ACK→#1 PREPARE_RATE ACK→광 idle guard→COMMIT→새 epoch 순서다. 전환 중 경계는 BER 분모에서 제외하고 별도 transition 시간으로 보고한다. 이 구성은 **적응형 전송 속도**이며 coding rate/오류정정 코드를 바꾸지 않으므로 엄밀한 full AMC라고 주장하지 않는다. Manchester는 (초기 설계의) line coding이다. 현재 구현은 NRZ OOK이며, 이 역시 line coding일 뿐 coding rate는 바꾸지 않는다. FEC 적응을 추가하면 payload 규격/대역폭/BER 전후 지표를 별도로 확장해야 한다.
 
 ## 공식 근거
 

@@ -3,10 +3,16 @@
 #include <stdbool.h>
 #include <stdint.h>
 #define P2_OPTICAL_BYTES 35
-#define P2_OPTICAL_CHIPS 568
+/* NRZ OOK: one laser chip per bit (ON = 1, OFF = 0), 280 data bits plus 8
+ * dark guard chips. 1/2/4 kbit/s = 64/32/16 samples per bit at 64 kS/s. */
+#define P2_OPTICAL_CHIPS 288
 void p2_optical_packet(uint8_t *out, uint16_t run, uint16_t epoch, uint32_t seq, uint8_t rate,
                        uint8_t flags, const uint8_t *payload);
+/* Line bits as transmitted: preamble/sync as is, the 29-byte body XORed with
+ * PN9 so long runs of 0 or 1 in the payload stay short on the air. */
 void p2_optical_chips(const uint8_t *packet, uint16_t *out, uint16_t on);
+uint8_t p2_optical_line_bit(const uint8_t *packet, unsigned bit);
+void p2_whiten(uint8_t *body29);
 void p2_prbs_payload(uint8_t *out, uint32_t seq);
 typedef struct {
     uint64_t shift;
@@ -14,22 +20,24 @@ typedef struct {
     uint8_t bytes[29], used, bit, active, inverted;
 } p2_bit_decoder_t;
 /* BPW34 + MCP6022 TIA receiver front-end (see docs/WIRING.md).
- * Each Manchester bit contains one ON and one OFF chip, so the mean over an
- * even number of chips is the eye midpoint regardless of ambient light or the
- * TIA DC offset. The slicer compares a short boxcar (spc/4 samples) taken at
- * the centre of that window with the window mean, so linear ambient drift
- * (lamp flicker, hand shadows) cancels. The frame is reported from the centre
- * of the chip phases that decoded it instead of the earliest (edge) phase. */
-#define P2_DEMOD_MEAN_CHIPS 4u
-#define P2_DEMOD_HISTORY 128u /* 4 chips at 32 samples/chip, power of two */
+ * NRZ has no per-bit DC balance, so the slicer threshold is the mean over
+ * 16 bits of whitened line data, taken around the decision point: a short
+ * boxcar (spc/4 samples) at the centre of that window is compared with the
+ * window mean, which also cancels linear ambient drift. One decoder per
+ * sampling phase; the frame is reported from the centre of the phases that
+ * decoded it. */
+#ifndef P2_DEMOD_MEAN_BITS
+#define P2_DEMOD_MEAN_BITS 16u
+#endif
+#define P2_DEMOD_HISTORY 1024u /* 16 bits at 64 samples/bit, power of two */
 #define P2_DEMOD_MIN_CONTRAST 40u
 typedef struct {
     p2_bit_decoder_t states[64];
-    uint8_t previous[32], initialized[32];
     uint32_t index, last_frame;
     uint16_t threshold, contrast;
-    uint8_t samples_per_chip, box_length;
-    bool have_frame, primed, was_active;
+    uint8_t samples_per_chip, box_length; /* samples per bit, boxcar length */
+    bool have_frame, primed;
+    uint8_t active_history; /* contrast gate of the last blocks, bit0 newest */
     uint16_t history[P2_DEMOD_HISTORY];
     uint32_t history_sum, box_sum;
     uint16_t history_pos;

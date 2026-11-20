@@ -7,7 +7,7 @@
 - CPU 계산10,000개 큰 정수 입력, timer/counter wrap, 누락/BER/CRC 벡터 검사.
 - COBS/CRC 패킷10,000회 round trip 및 malformed/overflow 후 재동기화.
 - C firmware codec과 Python codec을 payload 길이0~104 전체에 대해 byte 단위 대조.
-- Manchester 세 속도×두 극성×여덟 시작 위치, 총48개 입력의 payload 복원.
+- (당시 Manchester 기준) 세 속도×두 극성×여덟 시작 위치, 총48개 입력의 payload 복원. 현재 NRZ+PN9 코딩에서는 all-0/all-1 payload, 두 극성, 모든 위상 offset을 잡음 없이 세 속도 모두 100% 복원하는 것을 시뮬레이션으로 확인했다(실물 측정 아님).
 - FFT peak/amplitude와 알려진 ON/OFF waveform SNR 검사.
 - 잘못된 ACK source, 누락 HELLO, epoch가 다른 조각, 불완전 frame, CPU baseline invalid의 PC 처리 검사.
 - 합성 device를 통과한12개 비교 구간 전체 실행, 마지막 baseline 재검사, CSV/JSON/PNG/HTML 생성.

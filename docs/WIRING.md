@@ -90,12 +90,12 @@ Nucleo PB6은 GPIO CS이며 SPI hardware NSS PA4와 다르다. Uno D10은 반드
                   └─ 100kΩ ─ GND        2N7000 Source ─ GND
 ```
 
-- PA6 HIGH = 레이저 ON. firmware의 Manchester chip 극성과 같다. 100kΩ 풀다운으로 리셋·업로드 중에는 OFF다.
+- PA6 HIGH = 레이저 ON. firmware의 NRZ bit 극성(1 = ON)과 같다. 100kΩ 풀다운으로 리셋·업로드 중에는 OFF다.
 - 2N7000 TO-92 핀: 평평한 면을 보고 다리를 아래로 두면 왼쪽부터 **S, G, D**. 부품 데이터시트로 다시 확인한다.
 - 레이저 모듈은 전류 제한 저항이 내장된 5V 모듈(예: 650nm 5mW)을 쓴다. 맨 레이저 다이오드는 정격 전류에 맞는 직렬 저항을 반드시 둔다. KY-008은 `S`를 5V에, `−`를 Drain에 연결한다.
 - 2N7000의 Vgs(th)는 최대 3V라 3.3V gate 구동은 여유가 작다. ON 상태에서 Drain–Source 전압이 0.3V 이하인지 측정한다. 더 크면 레이저 전류가 부족하므로 logic-level MOSFET로 바꾼다.
-- 변조: 레이저는 ON/OFF 두 레벨만 쓰는 OOK다. TIM3 PWM은 타이머로만 쓰며 chip마다 duty는 100% 또는 0%다. Manchester 부호로 bit 1 = ON→OFF, bit 0 = OFF→ON(bit당 2 chip)이다. Low/Mid/High = 2/4/8 kchip/s = 1/2/4 kbit/s. 프레임 1개 = 35 byte = 560 chip + 어두운 8 chip(약 284/142/71 ms).
-- 2~8 kchip/s에서 2N7000의 스위칭 시간(수십 ns)은 영향이 없다. 레이저 모듈 전원은 Nucleo 5V 핀에서 가져오고 GND를 공통으로 한다.
+- 변조: 레이저는 ON/OFF 두 레벨만 쓰는 OOK다. TIM3 PWM은 타이머로만 쓰며 chip마다 duty는 100% 또는 0%다. NRZ 부호로 bit 1 = ON, bit 0 = OFF(bit당 1 chip)이다. Low/Mid/High = 1/2/4 kbit/s(= 1/2/4 kchip/s). 프레임 1개 = 35 byte = 280 bit chip + 어두운 8 chip = 288 chip(약 288/144/72 ms). payload 본문은 PN9 whitening으로 긴 0/1 연속을 막는다.
+- 1~4 kchip/s에서 2N7000의 스위칭 시간(수십 ns)은 영향이 없다. 레이저 모듈 전원은 Nucleo 5V 핀에서 가져오고 GND를 공통으로 한다.
 
 ### 6.2 #2 BPW34 수광부 (MCP6022 TIA)
 
@@ -122,13 +122,13 @@ Nucleo PB6은 GPIO CS이며 SPI hardware NSS PA4와 다르다. Uno D10은 반드
 | 8 | VDD | 3.3V(Nucleo 3V3) |
 | - | BPW34 anode | GND |
 
-- 출력: `V(PA0) = Iph × Rf`. 어두울 때 약 0V(ADC ≈ 0~30), 빛이 들어오면 위로 올라간다. BPW34는 바이어스가 0인 광기전(photovoltaic) 모드로 동작하며, 정전용량은 약 70pF이라 2~8 kchip/s에는 충분하다.
+- 출력: `V(PA0) = Iph × Rf`. 어두울 때 약 0V(ADC ≈ 0~30), 빛이 들어오면 위로 올라간다. BPW34는 바이어스가 0인 광기전(photovoltaic) 모드로 동작하며, 정전용량은 약 70pF이라 1~4 kchip/s에는 충분하다.
 - 방향: **Cathode(점이 있는 쪽, 짧은 다리) → 2번 핀(−IN), Anode → GND**다. 꽂기 전에 데이터시트나 멀티미터 다이오드 테스트로 확인한다. 기능 시험은 빛을 비췄을 때 PA0 전압이 올라가야 하며, 빛을 비춰도 PA0가 0V 부근에 붙어 있으면 다이오드가 반대이므로 뒤집는다.
 - Rf 시작값은 4.7kΩ이다. 레이저 ON 레벨이 1.5~2.8V(ADC 1900~3500)가 되도록 조정한다.
   - 4095 부근에서 포화: 4.7kΩ → 1kΩ으로 낮춘다. 레이저를 수광 면 중앙에서 약간 비껴 맞춰도 된다.
   - ON/OFF 차이가 100 count 미만: 4.7kΩ → 22kΩ(Cf 220pF) 또는 47kΩ(Cf 100pF).
 - Cf = 1nF을 Rf와 병렬로(1–2번 핀 사이) 넣는 것을 강하게 권장한다. 없으면 입력의 포토다이오드(약 70pF)와 MCP6022(GBW 10MHz) 때문에 TIA의 위상 여유가 작아 ringing이나 발진이 생길 수 있다. 안정성 최소값은 약 22pF이고, 1nF이면 4.7kΩ에서 약 34kHz 대역이 되어 64 kS/s ADC의 anti-aliasing도 겸한다. Rf를 바꿀 때는 Rf×Cf가 약 5µs 이하가 되게 유지한다(22kΩ→220pF, 47kΩ→100pF).
-- 어두울 때 레벨이 0V 레일에 붙으므로 #3의 OOK SNR 추정은 4 count 미만 표본을 clipping으로 보아 SNR이 N/A로 나올 때가 많다. BER/CRC/복조에는 영향이 없다(firmware slicer는 Manchester 이동 평균을 쓰므로 offset이 필요 없다). SNR이 필요하면 +IN(3번 핀)에 offset을 준다. 예: 3.3V에서 100kΩ/10kΩ 분압으로 약 0.3V를 만들고 1µF를 붙인다.
+- 어두울 때 레벨이 0V 레일에 붙으므로 #3의 OOK SNR 추정은 4 count 미만 표본을 clipping으로 보아 SNR이 N/A로 나올 때가 많다. BER/CRC/복조에는 영향이 없다(firmware slicer는 whitening된 16 bit 평균을 임계값으로 쓰므로 offset이 필요 없다). SNR이 필요하면 +IN(3번 핀)에 offset을 준다. 예: 3.3V에서 100kΩ/10kΩ 분압으로 약 0.3V를 만들고 1µF를 붙인다.
 - 주변광: BPW34는 넓은 파장에 반응하므로 수광부에 짧은 검은 튜브/후드를 씌운다. 남는 DC와 형광등·LED 조명의 100/120Hz 깜박임은 firmware slicer가 제거한다(STM32_IMPLEMENTATION 참조).
 - MCP6022는 3.3V 단일 전원에서 rail-to-rail 입출력이므로 출력이 PA0의 0~3.3V 범위를 넘지 않는다. 5V로 구동하지 않는다.
 
@@ -149,7 +149,7 @@ Nucleo PB6은 GPIO CS이며 SPI hardware NSS PA4와 다르다. Uno D10은 반드
 - #1 수광부는 6.2와 같은 회로(단일단 MCP6022 U1A, Rf 4.7kΩ ∥ Cf 1nF, +IN GND, cathode → −IN, anode GND, U1B 정리)다. 앞차에 MCP6022를 하나 더 둔다(첫 번째는 뒷차에 있다).
 - 새 부품이 D12/A0이 아닌 D7/A2를 쓰는 이유: D12는 #1의 레이저 출력, A0는 #2의 수신 입력이라 이미 정방향 링크가 쓰는 핀이다.
 - #1 수신부는 속도 빌드(`TX_ON_INPUT=speed`)에만 있다. 이 빌드에서 #1은 PA4(수신기, ADC1)와 PA0(슬라이더, ADC2)을 64 kS/s로 동시 샘플링하며, PA1과 PC0(온도)은 샘플링하지 않는다(0으로 전송).
-- 정방향과 같은 전송 속도(Low/Mid/High)와 35 byte Manchester 패킷을 쓴다. 헤더 flags 비트 3(0x08)이 역방향 프레임 표시이며, 수신기는 자기 방향 프레임을 버린다.
+- 정방향과 같은 전송 속도(Low/Mid/High)와 35 byte NRZ 패킷(정방향과 같은 부호·타이밍)을 쓴다. 헤더 flags 비트 3(0x08)이 역방향 프레임 표시이며, 수신기는 자기 방향 프레임을 버린다.
 
 ## 7. 최초 전원 인가 순서
 

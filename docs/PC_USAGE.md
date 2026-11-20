@@ -36,7 +36,7 @@ python -m pc.dashboard --port /dev/cu.usbmodemXXXX --baud 500000 --no-auto
 
 #### 변조 방식
 
-레이저는 ON/OFF 두 레벨만 쓰는 OOK다. TIM3 PWM은 타이머로만 쓰며 chip마다 duty는 100% 또는 0%다. Manchester 부호로 bit 1 = ON→OFF, bit 0 = OFF→ON이고 bit당 2 chip이다. Low/Mid/High = 2/4/8 kchip/s = 1/2/4 kbit/s이며, 프레임 1개 = 35 byte = 560 chip + 어두운 8 chip(약 284/142/71 ms)이다.
+레이저는 ON/OFF 두 레벨만 쓰는 NRZ OOK다. TIM3 PWM은 타이머로만 쓰며 bit마다 duty는 100%(bit 1 = ON) 또는 0%(bit 0 = OFF)이고 bit당 1 chip이다. Low/Mid/High = 1/2/4 kbit/s(bit 시간 1/0.5/0.25 ms)이며, 프레임 1개 = 35 byte = 280 bit chip + 어두운 8 chip = 288 chip(약 288/144/72 ms)이다. payload 본문 29 byte는 PN9으로 whitening해서 전송한다(수신기가 CRC 전에 복원하므로 PC/웹에 보이는 payload는 같다).
 
 다시 올려야 하는 보드는 #1뿐이다. #2/#3/Uno는 그대로 두고 대시보드만 다시 시작한다. 조이스틱 모드(`TX_ON_INPUT=1`, `draw`)도 남아 있지만 조이스틱을 배선해야 사용할 수 있다.
 

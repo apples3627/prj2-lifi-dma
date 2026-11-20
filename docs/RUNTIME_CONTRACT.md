@@ -11,7 +11,7 @@ Step1/2의 wire 규격을 구현한다. 이 파일은 세 펌웨어/PC 사이의
 - flag bit0 DMA, bit1 diagnostic, bit2 invalid. 사용자 설정된 run/epoch는 각 frame에 반영한다.
 - METRICS Step2 두 fragment 유지: prefix `<IBBBB` window_id,fragment,total=2,mode,node. fragment0: 15개u32 = elapsed_cycles,core_hz,idle_loops,baseline_loops,baseline_cycles,expected,retrieved,consumed,half_overwrite,dma_te,uart_ore,transport_crc,transport_gap,scope_skipped,validity_flags. fragment1: confirmed_tx:u32,aligned:u32,bits:u64,errors:u64,crc_bad:u32,missing:u32,unaligned:u32,ambient:u32,snr_mdb:i32,snr_valid:u32,capture_n:u32,min_error:i32,max_error:i32,sum_error:i64,sum_sq:u64,overcapture:u32. 무효·측정불가는 valid flags로 N/A, 가짜0금지.
 - WAVE: `<IIIHHBB` capture_id,first_sample_index,fs,total256,offset,count<=43,format0 + uint16 samples. FFT: `<IIHHBBH` capture_id,fs,n256,first_bin,count<=44,format0,scale_q + uint16 magnitudes. magnitude physical amplitude = value / 2**scale_q; 기본scale0.
-- RX_CANDIDATE: `<IIIIHB` candidate_id,optical_seq,start_sample_index,chip_period_q16,status,len16 +payload16+crc8. status bit0 header_valid,bit1 aligned,bit2 crc_ok,bit3 inverted optical polarity.
+- RX_CANDIDATE: `<IIIIHB` candidate_id,optical_seq,start_sample_index,chip_period_q16(현재 구현: samples/**bit**, Q16.16),status,len16 +payload16+crc8. status bit0 header_valid,bit1 aligned,bit2 crc_ok,bit3 inverted optical polarity.
 - TX_REFERENCE `<IBB` optical_seq,rate,len16 +payload16. TX_DONE `<I` optical_seq.
 - CREDIT payload `<BBHI`: stream_type,reserved,credit_frames,last_accepted_seq. credit는 교환마다 새 절대 잔여 허용량(중복 합산 금지), WAVE 응답에는 transport_seq를 사용한다.
 - default: DMA,Low,AMC off until system ready; ADC64k, PC500k, SPI562.5k, UART1M. #3 button toggles through same coordinator. no HAL/LL/Arduino core.
@@ -30,3 +30,4 @@ Step1/2의 wire 규격을 구현한다. 이 파일은 세 펌웨어/PC 사이의
 - Uno는 telemetry bytes와CRC를 그대로 PC에 전달한다. telemetry CRC검증은PC가 수행하며 PC→보드 CONTROL은Uno에서도검증한다.
 - HELLO.boot_id는 현재 STM32의 device ID-derived 식별값이며 Uno는고정1이다. 재부팅마다 고유한 nonce를 보장하지 않는다. 시험 중 재부팅은run/epoch/순번/ACK 불일치로무효화하고 새실험을시작한다.
 - 실제 구현/제한은 STM32_IMPLEMENTATION.md, UNO_IMPLEMENTATION.md, PC_USAGE.md 참조.
+- 광 line coding: 현재 구현: NRZ OOK + PN9 whitening (STM32_IMPLEMENTATION 참조). RX_CANDIDATE의 chip_period_q16은 samples/bit(Q16.16)이다.

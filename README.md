@@ -15,8 +15,8 @@
 
 ## 기능
 
-- #1: 슬라이드 가변저항 속도 입력(`TX_ON_INPUT=speed`, 변화 시 송신 + 300ms 확인 + 1초 keep-alive, 5V 구동·10kΩ/15kΩ 분압, B1 정지)/온도 ADC scan, encoder 입력, 2N7000으로 구동하는 레이저 Manchester OOK 광 송신, 원본 기준 데이터 전달.
-- #2: BPW34 포토다이오드 + MCP6022 TIA 수광부, 타이머 기반64 kS/s ADC, DMA circular 또는 EOC IRQ, 주변광 보상 Manchester 복조·CRC, 연속256점 파형 snapshot.
+- #1: 슬라이드 가변저항 속도 입력(`TX_ON_INPUT=speed`, 변화 시 송신 + 300ms 확인 + 1초 keep-alive, 5V 구동·10kΩ/15kΩ 분압, B1 정지)/온도 ADC scan, encoder 입력, 2N7000으로 구동하는 레이저 NRZ OOK 광 송신(PN9 whitening), 원본 기준 데이터 전달.
+- #2: BPW34 포토다이오드 + MCP6022 TIA 수광부, 타이머 기반64 kS/s ADC, DMA circular 또는 EOC IRQ, 주변광 보상 NRZ 복조(PN9 de-whitening)·CRC, 연속256점 파형 snapshot.
 - 양방향 광 링크: 정방향 #1 D12 레이저 → #2 A0 BPW34, 역방향 #2 D7(KY-008 + 2N7000) → #1 A2 BPW34 TIA(속도 빌드). 뒷차가 상태(주행/신호 끊김/B1 정지 요청)와 받은 속도를 앞차로 되돌려 보내고 대시보드 센서 탭에 표시.
 - #3: UART 두 링크 통합, 원본/수신 BER·프레임 누락, Q15 FFT256, OOK SNR 추정, 주변광 ADC,3단계 적응형 속도.
 - Uno: SPI slave와 PC 전용 USART0 500 kbaud 사이의 비차단 링버퍼 브릿지.
@@ -55,6 +55,6 @@ python -m pc.dashboard --simulate --headless --fast-auto
 
 ## 검증 범위
 
-네 보드의 완전한 firmware 링크 및 메모리 한도, C/Python 패킷 호환, CRC/버퍼 경계, Manchester 복조, FFT/SNR, 자동 비교와 보고서 생성, Qt 화면 렌더링을 소프트웨어로 검증했다. 실제 보드 업로드·광학 응답·전기 신호·실측 CPU/BER는 이 작업 환경에서 확인하지 않았다. 실물 센서가 High 속도를 처리할 수 있는지는 별도로 확인해야 한다.
+네 보드의 완전한 firmware 링크 및 메모리 한도, C/Python 패킷 호환, CRC/버퍼 경계, NRZ 복조, FFT/SNR, 자동 비교와 보고서 생성, Qt 화면 렌더링을 소프트웨어로 검증했다. 실제 보드 업로드·광학 응답·전기 신호·실측 CPU/BER는 이 작업 환경에서 확인하지 않았다. 실물 센서가 High 속도를 처리할 수 있는지는 별도로 확인해야 한다.
 
 `build/`, `.deps/`, `.venv/`, `reports/`, 로컬 검증용 `tests/`는 Git에 포함하지 않는다. GitHub에는 실행 소스·의존성 설정·빌드 도구·사용 문서만 올린다. 초기 설계 문서 Step1/2보다 **RUNTIME_CONTRACT 및 구현 안내**의 현재 동작을 우선한다.

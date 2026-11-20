@@ -8,7 +8,7 @@
 - `board.c`: RCC/Flash/GPIO/ADC/Timer/DMA/UART/SPI 레지스터 설정과 ISR.
 - `main.c`: 세 역할의 데이터 처리, 모드/속도 조정, 계측, 자동 속도, 버튼.
 - `common/prj2_protocol.c`: bounded COBS/CRC16 wire codec.
-- `common/prj2_signal.c`: 광 패킷, Manchester 송수신, 고정소수점 FFT, OOK SNR.
+- `common/prj2_signal.c`: 광 패킷, NRZ OOK 송수신(PN9 whitening), 고정소수점 FFT, OOK SNR.
 - `measurement/stm32f103_probe.c`: SysTick/DWT, 독립 trigger 계수, 진단 capture.
 
 Flash2WS, HCLK72MHz, APB1=36MHz/APB2=72MHz, ADC12MHz. HSE/PLL/ADC calibration은 무한 대기하지 않고 timeout 처리한다. 기본 Nucleo의 ST-LINK MCO8MHz HSE bypass가 필요하다.
@@ -29,7 +29,7 @@ Flash2WS, HCLK72MHz, APB1=36MHz/APB2=72MHz, ADC12MHz. HSE/PLL/ADC calibration은
 
 광 링크는 양방향이다(#1 앞차, #2 뒷차). 역방향 레이저(KY-008 + 2N7000)는 #2의 D7/PA8(TIM1_CH1)이 구동하고, 수신기는 #1의 A2/PA4(BPW34 + TIA)다. 수신기는 #1 속도 빌드(`TX_ON_INPUT=speed`)에만 있다. 이 빌드에서 #1은 PA4(ADC1)와 PA0 슬라이더(ADC2)를 ADC dual regular-simultaneous 모드로 64 kS/s 동시 샘플링한다(DMA ch1, 32-bit word, IRQ 모드에서는 ADC1->DR을 32-bit로 읽음). PA1과 PC0(온도)은 이 빌드에서 샘플링하지 않고 0으로 전송한다.
 
-#2 역방향 송신은 DMA ON에서 DMA1 ch6이 mid-chip 시점의 TIM1_CC3 요청으로 TIM1_CCR1을 쓴다(TIM1_UP의 ch5는 USART1_RX가 쓰므로 CC3를 사용). DMA OFF에서는 TIM1_UP 인터럽트가 대신한다. 속도는 정방향과 같고(Low/Mid/High = 2/4/8 kchip/s) 같은 35 byte Manchester 패킷을 쓴다. 헤더 flags byte(패킷 byte 7)의 bit 3(0x08)이 역방향 프레임 표시이고, 각 수신기는 자기 방향 프레임을 버린다(레이저 반사로 자기 신호를 보는 것을 막는다. PRBS payload로는 위조할 수 없다).
+#2 역방향 송신은 DMA ON에서 DMA1 ch6이 mid-bit 시점의 TIM1_CC3 요청으로 TIM1_CCR1을 쓴다(TIM1_UP의 ch5는 USART1_RX가 쓰므로 CC3를 사용). DMA OFF에서는 TIM1_UP 인터럽트가 대신한다. 속도는 정방향과 같고(Low/Mid/High = 1/2/4 kbit/s) 같은 35 byte NRZ 패킷(같은 부호·타이밍)을 쓴다. 헤더 flags byte(패킷 byte 7)의 bit 3(0x08)이 역방향 프레임 표시이고, 각 수신기는 자기 방향 프레임을 버린다(레이저 반사로 자기 신호를 보는 것을 막는다. PRBS payload로는 위조할 수 없다).
 
 뒷차 상태 프레임은 상태가 바뀔 때, 300 ms 뒤 한 번 더, 이후 1초마다(keep-alive) 보낸다. payload 16 byte(little-endian u16, 별도 표기 제외): [0..1] 마지막으로 받은 정방향 속도 %(0xFFFF = 없음/링크 끊김), [2..3] 상태 코드(1 = 주행 중·앞차 신호 수신, 2 = 앞차 신호 끊김(3.5초간 CRC 통과 정방향 프레임 없음), 3 = 정지 요청 — #2의 파란 B1 버튼으로 토글), [4..5] 마지막 정방향 광 seq 하위 16 bit, [6..9] 0, [10..11] 역방향 seq, [12..15] u32 #2 ms. #1이 이를 복조해 source 1인 RX_CANDIDATE(0x11)로 #3에 보내고, #3은 변경 없이 Uno/PC/웹으로 전달하며 BER에는 쓰지 않는다(BER는 #1→#2 그대로).
 
@@ -41,31 +41,39 @@ Flash2WS, HCLK72MHz, APB1=36MHz/APB2=72MHz, ADC12MHz. HSE/PLL/ADC calibration은
 
 ## 광 송수신
 
-35byte packet →560 Manchester chips+8 dark guard.1/2/4kbit/s는2/4/8kchip/s다. 송신기는 CCR preload의1update 지연과 끝 guard를 반영해 prime/종료한다. ADC scan은48표본 버퍼, 수신은512표본(256점×2), LDR은32표본 버퍼다.
+**NRZ OOK**: 레이저 ON = bit 1, OFF = bit 0이고 bit당 1 chip이다. 레벨은 두 개뿐이며 TIM PWM은 타이머로만 쓰고 bit마다 duty는 100% 또는 0%다. 타이머는 36MHz(PSC=1)로 동작해 1ms bit가 16 bit ARR에 들어간다. Low/Mid/High = 1/2/4 kbit/s(bit 시간 1/0.5/0.25 ms)이며 64 kS/s ADC 기준 bit당 64/32/16표본이다.
 
-수신기는 칩당32/16/8개의 sampling phase와 두 Manchester pairing phase를 추적하여 preamble/sync를 찾는다. CRC 실패 payload도 후보로 보낸다.
+35byte packet(4×0x55 preamble, sync 0xD3 0x91, CRC8 포함 29 byte 본문) →280 bit chip+8 dark guard=288 chip, 프레임 시간은 Low/Mid/High에서 약 288/144/72 ms다. 송신기는 CCR preload의1update 지연과 끝 guard를 반영해 prime/종료한다. ADC scan은48표본 버퍼, 수신은512표본(256점×2), LDR은32표본 버퍼다.
+
+**PN9 whitening**: 29 byte 본문은 PN9(x^9+x^5+1, seed 0x1FF, CC1101 sequence)로 whitening해서 보내 payload의 긴 0/1 연속을 짧게 만든다. 수신기는 CRC 검사 전에 de-whitening한다. preamble과 sync는 whitening하지 않는다. #3/PC/웹이 보는 payload byte는 바뀌지 않는다.
+
+수신기는 sampling phase(64/32/16개)마다 decoder 하나를 두고, preamble+sync 48 bit로 sync를 찾는다. 반전 극성도 검출한다. CRC 실패 payload도 후보로 보낸다.
 
 BPW34 TIA 출력에 맞춘 slicer(`p2_demod_samples`):
 
-- **Manchester 평균 임계값**: Manchester bit는 ON chip 하나와 OFF chip 하나로 이루어지므로, 최근 4 chip 평균이 eye의 중간값이 된다. 주변광 DC, TIA offset이 바뀌어도 임계값이 따라간다. 이전 구현은 256표본 block의 (min+max)/2를 사용해 잡음 peak 하나에 임계값이 흔들렸다.
-- **중앙 정렬 boxcar**: 판정 값은 chip의 1/4 길이(8/4/2표본) 이동평균이며, 평균 창의 정중앙 표본에 맞춰 비교한다. 잡음이 √L배 줄고, 조명 깜박임 같은 선형 drift는 평균과 판정 값에 똑같이 들어가 상쇄된다. 대가로 판정이 2 chip 늦어지며 시작 표본 추정에서 보정한다.
-- **contrast gate**: 현재·직전 block의 ADC 변화폭이 40 count 미만이면 광 신호가 없다고 보고 slicer를 0으로 고정한다.
-- **중앙 위상 선택**: 같은 frame을 복조한 위상들은 한 chip 시간 안에 모두 끝난다. 이 중 CRC를 통과한 위상들의 가운데 위상을 보고한다(통과 위상이 없으면 전체의 가운데). 이전 구현은 가장 먼저 끝난, 즉 chip 경계에 가장 가까운 위상을 보고했다. `start_sample_index`는 통과 위상 범위의 중앙에서 계산해 #3 OOK SNR 정렬 오차가 약 ±2표본이다.
+- **16 bit 평균 임계값**: NRZ는 bit마다 DC가 균형을 이루지 않으므로, whitening된 line data 16 bit 평균을 판정 지점 중심으로 잡아 임계값으로 쓴다. 주변광 DC, TIA offset이 바뀌어도 임계값이 따라간다.
+- **중앙 정렬 boxcar**: 판정 값은 bit의 1/4 길이(spc/4 = 16/8/4표본) 이동평균이며, 창의 중앙을 판정 지점에 맞춰 임계값과 비교한다. 잡음이 √L배 줄고, 조명 깜박임 같은 선형 drift는 평균과 판정 값에 똑같이 들어가 상쇄된다.
+- **contrast gate**: 현재와 직전 두 256표본 block의 ADC 변화폭이 40 count 미만이면 광 신호가 없다고 보고 slicer를 0으로 고정한다.
+- **중앙 위상 선택**: 같은 frame을 복조한 위상들 중 CRC를 통과한 연속 구간의 중앙 위상에서 frame을 보고한다. `start_sample_index` 오차는 Low/Mid/High에서 약 ±4/±2/±1표본이다. RX_CANDIDATE의 `chip_period_q16`은 bit당 표본 수(Q16.16)다.
 
-시뮬레이션 채널(TIA 35kHz pole, 가우스 잡음, 100Hz 조명 깜박임, 200 frame) 비교 결과. 수치는 CRC OK frame 수다. 실물 광학 측정이 아니다.
+**Manchester와의 비교 (대가)**: 이전 Manchester 코딩은 짧은 평균 창으로 충분해 조명 깜박임에 강했다. NRZ는 긴 평균 창이 필요하므로 Low/Mid에서 조명 깜박임을 덜 견딘다. 시뮬레이션 채널(TIA 35kHz pole, 가우스 잡음, 100Hz 조명 깜박임, 60 frame 중 CRC OK frame 수)이며 실물 광학 측정이 아니다.
 
-| 신호폭 / 잡음σ / 깜박임 (ADC count) | 속도 | 이전 | 현재 |
+| 신호폭 / 잡음σ / 깜박임 진폭(ADC count) | Low | Mid | High |
 |---|---|---|---|
-| 200 / 30 / 0 | Low | 131 | 200 |
-| 200 / 40 / 0 | High | 47 | 200 |
-| 100 / 30 / 0 | Low | 0 | 200 |
-| 300 / 20 / 400 | Low | 0 | 200 |
-| 300 / 20 / 800 | High | 0 | 200 |
-| 1500 / 5 / 0 | Low/Mid/High | 199/199/200 | 200/200/200 | 이 구현은 고정된 세 속도와 짧은 프레임에 맞춘 것으로, 긴 패킷의 clock recovery PLL이나 FEC는 포함하지 않는다. 센서 응답/포화/조준은 실제 검증 대상이다.
+| 1500 / 10 / 50 (100 p-p) | 60 | 60 | 60 |
+| 1500 / 10 / 100 (200 p-p) | 59 | 60 | 60 |
+| 1500 / 10 / 200 (400 p-p) | 56 | 58 | 60 |
+| 100 / 30 / 0 | 60 | 60 | 47 |
+| 300 / 20 / 100 (200 p-p) | 0 | 33 | 59 |
+| 300 / 20 / 400 (800 p-p) | 0 | 0 | 11 |
+
+잡음이 없을 때 all-0/all-1 payload, 두 극성, 모든 위상 offset은 세 속도 모두 100% 복원된다. 권고: 레이저 신호를 주변 조명 깜박임보다 충분히 크게 유지하고(BPW34에 후드), 깜박이는 조명이 있는 실내에서는 Mid/High를 쓴다. 이 구현은 고정된 세 속도와 짧은 프레임에 맞춘 것으로, 긴 패킷의 clock recovery PLL이나 FEC는 포함하지 않는다. 센서 응답/포화/조준은 실제 검증 대상이다.
+
+**업로드**: 옛 코딩과 새 코딩은 통신할 수 없으므로 STM32 세 보드를 함께 다시 업로드한다: `TX_ON_INPUT=speed sh scripts/flash_stm32.sh 1`, `sh scripts/flash_stm32.sh 2`, `sh scripts/flash_stm32.sh 3`. Uno와 PC/웹은 바뀌지 않는다.
 
 #1은 부팅 후 #3의 응답을 기다리지 않고 광 송신을 시작한다. TX_REFERENCE와 TX_DONE은 각각 UART 송신 큐에 등록을 시도한다. #3은32개의 유선 reference ledger를 관리한다. 참조와 TX_DONE을 모두 받은 frame을 전송 분모에 넣고1초 deadline 후 미수신을 확정한다. payload가 정렬 가능한 경우 CRC 실패여도 BER에 포함한다. 정렬 불가능 후보는 BER 분모에서 제외하고 unaligned로 알린다. 유선 손상/누락이나 수신 표본 손실이 확인되면 reference valid를 내린다.
 
-FFT는 DC 제거→periodic Hann→radix2 Q15 twiddle, 단계별 /2 scaling,129bin magnitude다. 출력 scale_q=0이며 ADC code 기준 windowed DFT/N 크기다. OOK SNR은 원본 chip과 정렬된 파형 중앙 표본의 ON/OFF 평균/분산으로 계산한다. 정렬·표본 수·포화 조건이 맞지 않으면 N/A다.
+FFT는 DC 제거→periodic Hann→radix2 Q15 twiddle, 단계별 /2 scaling,129bin magnitude다. 출력 scale_q=0이며 ADC code 기준 windowed DFT/N 크기다. OOK SNR은 각 표본을 송신된(whitening된) line bit에 대응시키고 bit 중앙 50%의 ON/OFF 평균/분산으로 계산한다. 정렬·표본 수·포화 조건이 맞지 않으면 N/A다.
 
 ## 전환과 자동 시험
 
