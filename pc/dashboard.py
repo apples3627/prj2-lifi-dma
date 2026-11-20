@@ -92,6 +92,7 @@ class Dashboard:
                 self.cluster_controls.append(button)
         from .drawing_tab import DrawingTab
         from .sensor_tab import SensorTab
+        from .link_tab import LinkTab
 
         self.tabs = QtWidgets.QTabWidget()
         layout.addWidget(self.tabs, 1)
@@ -100,6 +101,8 @@ class Dashboard:
         self.tabs.addTab(analysis, "통신 분석")
         self.sensor_tab = SensorTab()
         self.tabs.addTab(self.sensor_tab, "센서 및 광원")
+        self.link_tab = LinkTab()
+        self.tabs.addTab(self.link_tab, "송수신 데이터")
         self.drawing_tab = DrawingTab()
         self.tabs.addTab(self.drawing_tab, "광 조이스틱 그림판")
         plots = QtWidgets.QGridLayout()
@@ -196,6 +199,7 @@ class Dashboard:
             self.fft_curve.setData(np.arange(len(y)) * meta["fs"] / 256, y)
         metrics = state.metrics if self.engine.bound else state.preview_metrics
         self.sensor_tab.update_readings(state, metrics, now)
+        self.link_tab.update_readings(state, now)
         for n, (bar, reason) in enumerate(self.bars, 1):
             row = metrics.latest.get(n, {}) if n in live else {}
             value = row.get("cpu_busy_estimate_pct")

@@ -16,7 +16,10 @@ from .protocol import (
     ERROR,
     RX_CANDIDATE,
     TX_REFERENCE,
+    RX_STATUS,
+    RX_ERROR_TEXT,
     parse_metrics,
+    parse_rx_status,
 )
 
 
@@ -299,6 +302,9 @@ class AppState:
         self.rear_frames = 0
         self.rear_matches = 0
         self.received_message = None
+        self.rx_status = {}
+        self.rx_events = deque(maxlen=100)
+        self.link_log = {k: deque(maxlen=60) for k in ("1tx", "1rx", "2rx", "2tx")}
         self.drawing_frames = deque(maxlen=128)
         self.wave = None
         self.fft = None
@@ -329,9 +335,16 @@ class AppState:
         # Display incoming captures before a session is negotiated. Keep
         # experiment counters and control state tied to the negotiated run.
         if f.run != self.run_id and not (
-            preview and f.type in (WAVE, FFT, RX_CANDIDATE, METRICS, TX_REFERENCE)
+            preview and f.type in (WAVE, FFT, RX_CANDIDATE, METRICS, TX_REFERENCE, RX_STATUS)
         ):
             return
+        if f.type == RX_STATUS:
+            self._ingest_rx_status(f, now)
+            return
+        if f.type == TX_REFERENCE and f.source in (1, 2) and len(f.data) == 22:
+            self._log_link(f"{f.source}tx", f.data, now, None)
+        if f.type == RX_CANDIDATE and f.source in (1, 2) and len(f.data) == 36:
+            self._log_link(f"{f.source}rx", f.data, now, struct.unpack_from("<H", f.data, 16)[0])
         if (
             f.type == TX_REFERENCE
             and f.source == 1
@@ -404,6 +417,38 @@ class AppState:
         elif f.type == ERROR:
             self.errors.append(f"Node{f.source}: {f.data.hex()}")
             self.errors = self.errors[-200:]
+
+    def _log_link(self, key, data, now, status):
+        entry = {"time": now, "seq": struct.unpack_from("<I", data, 4 if status is not None else 0)[0]}
+        if status is None:
+            entry["hex"] = data[6:22].hex(" ")
+            entry["rate"] = data[4]
+        else:
+            entry["hex"] = data[19:35].hex(" ")
+            entry.update(
+                status=status,
+                crc_ok=bool(status & 4),
+                header_ok=bool(status & 1),
+                inverted=bool(status & 8),
+                prbs=bool(status & 16),
+                match=bool(status & 32) if key == "1rx" else None,
+                stop=bool(status & 64) if key == "1rx" else None,
+            )
+        self.link_log[key].append(entry)
+
+    def _ingest_rx_status(self, f, now):
+        try:
+            st = parse_rx_status(f.data)
+        except ValueError:
+            return
+        node = st["node"]
+        old = self.rx_status.get(node)
+        st["received_s"] = now
+        self.rx_status[node] = st
+        if old is None or old["code"] != st["code"]:
+            self.rx_events.append(
+                {"time": now, "node": node, "code": st["code"], "text": RX_ERROR_TEXT.get(st["code"], st["code_text"])}
+            )
 
     def save_report(self, root="reports", status="partial"):
         stamp = datetime.now(ZoneInfo("Asia/Seoul")).strftime("%Y%m%d-%H%M%S-%f")

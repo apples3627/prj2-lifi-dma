@@ -157,6 +157,62 @@ source 1 프레임은 이제 상태 보고가 아니라 echo다. 사이트는 �
 - 링크 생존: 앞차가 송신 중일 때 최근 3.5초 안에 ACK가 있으면 "연결됨". 이전의 상태 코드 기반 판정은 쓰지 않는다.
 - 필터: status bit0과 bit2가 모두 켜진 source 1 프레임만 사용한다.
 
+## 수신 에러 코드 (RX_STATUS 0x13)
+
+#2(source 2, 정방향 수신기)와 #1 속도 빌드(source 1, ACK 수신기)가 1초마다, 그리고 `code`가 바뀐 뒤 100 ms 안에 보낸다. #3이 그대로 Uno/PC/웹으로 전달한다. payload 44 byte, little-endian. 명령으로 새 epoch가 시작되면 카운터는 0으로 돌아간다.
+
+| offset | 필드 |
+|---|---|
+| 0 | report_id u32 |
+| 4 | node u8 (1 또는 2) |
+| 5 | code u8 (현재 상태, 아래 표) |
+| 6 | last_event u8 (가장 최근 오류 이벤트 코드, 0 = 없음) |
+| 7 | flags u8: bit0 빛 변화 있음(1초 안에 ADC p-p ≥ 40), bit1 포화(1초 안에 ADC ≥ 4090), bit2 마지막 정상 프레임 극성 반전, bit3 링크 OK(3.5초 안에 정상 프레임) |
+| 8 | frames_ok u32 |
+| 12 | crc_errors u32 |
+| 16 | header_errors u32 (run/epoch/속도 불일치) |
+| 20 | ack_mismatch u32 (#1만: echo가 #1이 보낸 값과 다름) |
+| 24 | ack_timeouts u32 (#1만: 송신 후 1.5초 안에 ACK 없음) |
+| 28 | tx_frames u32 (이 노드가 보낸 광 프레임: #1 정방향 프레임 / #2 ACK echo) |
+| 32 | ms_since_last_ok u32 (0xFFFFFFFF = 없음) |
+| 36 | contrast u16 (마지막 256표본 block의 ADC max−min) |
+| 38 | level u16 (slicer 임계값, ADC) |
+| 40 | peak u16 (마지막 block의 ADC 최댓값) |
+| 42 | reserved u16 |
+
+| code | 이름 | 표시 문구 |
+|---|---|---|
+| 0 | OK | 정상 수신 |
+| 1 | NO_SIGNAL | 수신 데이터 없음 (빛 변화 없음 1초) |
+| 2 | NO_FRAME | 빛은 있으나 프레임 없음 (3.5초) |
+| 3 | CRC | 체크섬(CRC) 오류 |
+| 4 | HEADER | 헤더 불일치 (run/epoch/속도) |
+| 5 | ACK_MISMATCH | ACK 내용 불일치 |
+| 6 | SATURATED | 수광 포화 (ADC 최대) |
+| 7 | INVERTED | 극성 반전 수신 |
+| 8 | ACK_TIMEOUT | ACK 시간 초과 (1.5초) |
+
+`code`의 우선순위: SATURATED > NO_SIGNAL > 3.5초 안의 오류 이벤트(CRC/HEADER/ACK_MISMATCH/ACK_TIMEOUT) > NO_FRAME > INVERTED > OK. `last_event`는 같은 코드 값을 쓰며 0이면 오류 없음이다. 기준 구현은 `pc/protocol.py`의 `parse_rx_status`와 `RX_ERROR_TEXT`다.
+
+## 송수신 데이터 메뉴
+
+PC 대시보드의 "송수신 데이터" 탭(`pc/link_tab.py`)과 웹 모듈 `web/link-monitor.js`가 같은 내용을 보여준다.
+
+- 위쪽 카드 두 개: "#1 수신 상태 (ACK)", "#2 수신 상태 (정방향)". RX_STATUS의 큰 코드 문구(0이 아니면 빨간색), OK/CRC/헤더/ACK 불일치/ACK 시간 초과/송신 프레임 카운터, contrast·level·peak, 마지막 정상 수신 후 경과 ms.
+- 아래쪽 목록 네 개(최신이 맨 위, 시간·seq·16 byte hex·상태):
+
+| 목록 | 프레임 | 내용 |
+|---|---|---|
+| #1 송신 | TX_REFERENCE source 1 (22 B: optical_seq u32, rate u8, len=16 u8, data[16]) | 정방향으로 보낸 프레임. 속도/방향 프레임은 매번, 연속·PRBS 모드는 1 Hz |
+| #1 수신 (ACK) | RX_CANDIDATE source 1 | #2가 되돌려 보낸 ACK echo. optical_seq = ACK된 정방향 seq. status bit5 일치, bit6 정지 요청 |
+| #2 수신 | RX_CANDIDATE source 2 | 정방향 수신. bit0 헤더 OK, bit2 CRC OK, bit3 반전, bit4 PRBS. CRC 실패 프레임도 bit2 = 0으로 보고된다 |
+| #2 송신 (ACK) | TX_REFERENCE source 2 | #2가 방금 보낸 ACK echo. 같은 22 B 구조, optical_seq = ACK된 정방향 seq, data = echo한 16 byte |
+
+- 이벤트 목록: 노드의 `code`가 바뀔 때마다 시간·노드·코드·문구를 남긴다.
+- source 2 TX_REFERENCE는 이 목록에만 쓴다. 기존 로직은 계속 source 1 TX_REFERENCE만 송신 참조로 사용한다.
+
+웹에서는 `web/link-monitor.js`를 사이트의 `prj2.js` 옆에서 import한다. 사이트의 `createUnoReader`가 `decodeFrame`에 성공한 뒤 (기존처럼 `raw[3] & 4` invalid 플래그 프레임을 먼저 버리고) `parseLinkFrame(raw[1], raw[2], payload)`를 호출해 결과를 `createLinkLog().push(entry, performance.now())`에 넣는다. `payload`는 헤더 20 byte와 끝 CRC16 2 byte를 뺀 `DataView`다. 화면은 `log.streams['1tx'|'1rx'|'2rx'|'2tx']`(최신 먼저), `log.status[1|2]`(최근 RX_STATUS), `log.events`를 그리면 된다. 자세한 호출 예는 파일 맨 위 주석에 있다.
+
 ## 5. 관련 파일
 
 - 기준 구현: `pc/protocol.py`(프레임), `pc/controller.py`(명령 재시도·ACK 판정), `pc/core.py`(METRICS 계산).

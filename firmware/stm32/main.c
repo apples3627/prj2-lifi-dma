@@ -117,12 +117,13 @@ static void credit(unsigned link, uint8_t type, uint32_t seq) {
 #if NODE == 1
 static uint8_t tx_packet[35], tx_payload[16];
 #ifdef P2_DUAL_RX
+static uint32_t rx_tx_count; /* optical frames this receiver node sent */
 /* Recently sent payloads, to check the rear car's echo (ACK). */
 #define SENT_HISTORY 8u
 typedef struct {
-    uint32_t seq;
+    uint32_t seq, at;
     uint8_t payload[16];
-    bool valid;
+    bool valid, acked, timed_out;
 } sent_frame_t;
 static sent_frame_t sent[SENT_HISTORY];
 static bool sent_match(uint32_t seq, const uint8_t *payload) {
@@ -364,7 +365,10 @@ static void tx_poll(void) {
 #endif
 #ifdef P2_DUAL_RX
     sent[optical_seq % SENT_HISTORY].seq = optical_seq;
+    sent[optical_seq % SENT_HISTORY].at = board_ms;
     sent[optical_seq % SENT_HISTORY].valid = true;
+    sent[optical_seq % SENT_HISTORY].acked = sent[optical_seq % SENT_HISTORY].timed_out = false;
+    rx_tx_count++;
     for (unsigned i = 0; i < 16; i++)
         sent[optical_seq % SENT_HISTORY].payload[i] = tx_payload[i];
 #endif
@@ -398,6 +402,121 @@ static uint16_t wave_offset;
 static bool wave_active, wave_wait;
 static unsigned wave_retry;
 static p2_frame_t wave_frame;
+#endif
+#if NODE == 2 || defined(P2_DUAL_RX)
+/* Receiver error codes, reported in RX_STATUS (type 0x13) by #2 (forward
+ * receiver) and the #1 speed build (ACK receiver):
+ * 0 OK, 1 NO_SIGNAL (no light change for 1 s), 2 NO_FRAME (light but no
+ * frame for 3.5 s), 3 CRC (checksum), 4 HEADER (run/epoch/rate mismatch),
+ * 5 ACK_MISMATCH (#1: echo differs from what was sent), 6 SATURATED (ADC
+ * at the top), 7 INVERTED (frames decode with reversed polarity),
+ * 8 ACK_TIMEOUT (#1: no ACK 1.5 s after sending). */
+enum {
+    RXE_OK = 0,
+    RXE_NO_SIGNAL,
+    RXE_NO_FRAME,
+    RXE_CRC,
+    RXE_HEADER,
+    RXE_ACK_MISMATCH,
+    RXE_SATURATED,
+    RXE_INVERTED,
+    RXE_ACK_TIMEOUT
+};
+enum { RX_SIGNAL_MS = 1000u, RX_LINK_MS = 3500u, RX_ACK_MS = 1500u, RX_REPORT_MS = 1000u };
+typedef struct {
+    uint32_t ok, crc, header, ack_mismatch, ack_timeout, report_id;
+    uint32_t last_ok, last_signal, last_saturated, last_event_at, sent_at;
+    uint16_t contrast, level, peak;
+    uint8_t last_event, sent_code;
+    bool seen_ok, seen_signal, seen_saturated, inverted;
+} rx_stats_t;
+static rx_stats_t rx;
+#if NODE == 2
+static uint32_t rx_tx_count;
+#endif
+static void rx_event(uint8_t code) {
+    rx.last_event = code;
+    rx.last_event_at = board_ms;
+}
+static void rx_block(const uint16_t *block, unsigned n) {
+    uint16_t peak = 0;
+    for (unsigned i = 0; i < n; i++)
+        if (block[i] > peak)
+            peak = block[i];
+    rx.peak = peak;
+    rx.contrast = demod.contrast;
+    rx.level = demod.threshold;
+    if (demod.contrast >= P2_DEMOD_MIN_CONTRAST) {
+        rx.last_signal = board_ms;
+        rx.seen_signal = true;
+    }
+    if (peak >= 4090u) {
+        rx.last_saturated = board_ms;
+        rx.seen_saturated = true;
+    }
+}
+static uint8_t rx_code(void) {
+    uint32_t now = board_ms;
+    bool recent_event = rx.last_event && now - rx.last_event_at < RX_LINK_MS;
+    if (rx.seen_saturated && now - rx.last_saturated < RX_SIGNAL_MS)
+        return RXE_SATURATED;
+    if (!rx.seen_signal || now - rx.last_signal >= RX_SIGNAL_MS)
+        return RXE_NO_SIGNAL;
+    if (recent_event)
+        return rx.last_event;
+    if (!rx.seen_ok || now - rx.last_ok >= RX_LINK_MS)
+        return RXE_NO_FRAME;
+    return rx.inverted ? RXE_INVERTED : RXE_OK;
+}
+static void rx_reset(void) { rx = (rx_stats_t){.sent_code = 0xff}; }
+/* RX_STATUS payload (44 B, little-endian): report_id u32, node u8, code u8,
+ * last_event u8, flags u8 (bit0 light changing, bit1 saturated, bit2
+ * inverted, bit3 link ok), frames_ok, crc_errors, header_errors,
+ * ack_mismatch, ack_timeouts, tx_frames, ms_since_last_ok (u32 each,
+ * 0xFFFFFFFF = never), contrast u16, level u16, peak u16, reserved u16.
+ * Sent every second and within 100 ms of a code change. */
+static void rx_report_poll(void) {
+#ifdef P2_DUAL_RX
+    for (unsigned i = 0; i < SENT_HISTORY; i++) {
+        sent_frame_t *e = &sent[i];
+        if (e->valid && !e->acked && !e->timed_out && board_ms - e->at >= RX_ACK_MS) {
+            e->timed_out = true;
+            rx.ack_timeout++;
+            rx_event(RXE_ACK_TIMEOUT);
+        }
+    }
+#endif
+    if (command_pending)
+        return;
+    uint8_t code = rx_code();
+    uint32_t since = board_ms - rx.sent_at;
+    if (since < RX_REPORT_MS && (code == rx.sent_code || since < 100u))
+        return;
+    uint32_t now = board_ms;
+    uint8_t flags = (rx.seen_signal && now - rx.last_signal < RX_SIGNAL_MS ? 1u : 0) |
+                    (rx.seen_saturated && now - rx.last_saturated < RX_SIGNAL_MS ? 2u : 0) |
+                    (rx.inverted ? 4u : 0) |
+                    (rx.seen_ok && now - rx.last_ok < RX_LINK_MS ? 8u : 0);
+    p2_frame_t f;
+    frame_init(&f, P2_RX_STATUS, 44);
+    p2_put32(f.data, rx.report_id++);
+    f.data[4] = NODE;
+    f.data[5] = code;
+    f.data[6] = rx.last_event;
+    f.data[7] = flags;
+    uint32_t values[7] = {rx.ok,          rx.crc,      rx.header, rx.ack_mismatch,
+                          rx.ack_timeout, rx_tx_count, rx.seen_ok ? now - rx.last_ok : 0xffffffffu};
+    for (unsigned i = 0; i < 7; i++)
+        p2_put32(f.data + 8 + 4 * i, values[i]);
+    p2_put16(f.data + 36, rx.contrast);
+    p2_put16(f.data + 38, rx.level);
+    p2_put16(f.data + 40, rx.peak);
+    p2_put16(f.data + 42, 0);
+    if (upstream(&f)) {
+        rx.sent_at = now;
+        rx.sent_code = code;
+    }
+}
 #endif
 #if NODE == 2 || defined(P2_DUAL_RX)
 static void demodulated(const uint8_t *body, uint32_t start, uint8_t spc, bool inverse, void *ctx) {
@@ -434,6 +553,27 @@ static void demodulated(const uint8_t *body, uint32_t start, uint8_t spc, bool i
         f.data[19 + i] = body[12 + i];
     f.data[35] = body[28];
     upstream(&f);
+    if (!(status & 4u)) {
+        rx.crc++;
+        rx_event(RXE_CRC);
+    } else if (!header) {
+        rx.header++;
+        rx_event(RXE_HEADER);
+    } else {
+        rx.ok++;
+        rx.last_ok = board_ms;
+        rx.seen_ok = true;
+        rx.inverted = inverse;
+#ifdef P2_DUAL_RX
+        sent_frame_t *e = &sent[p2_u32(body + 6) % SENT_HISTORY];
+        if (e->valid && e->seq == p2_u32(body + 6))
+            e->acked = true;
+        if (!(status & 32u)) {
+            rx.ack_mismatch++;
+            rx_event(RXE_ACK_MISMATCH);
+        }
+#endif
+    }
 #if NODE == 2
     if (header && (status & 4u)) {
         for (unsigned i = 0; i < 16; i++)
@@ -469,6 +609,17 @@ static void rear_poll(void) {
                           (rear_stop ? OPTICAL_REAR_STOP : 0),
                       ack_payload);
     optical_start(rear_packet, rate_id);
+    rx_tx_count++;
+    /* Report the echo like #1's TX_REFERENCE (source 2): seq = acked forward
+     * seq, so the PC/web can list what #2 sent back. */
+    p2_frame_t f;
+    frame_init(&f, P2_TX_REFERENCE, 22);
+    p2_put32(f.data, ack_seq);
+    f.data[4] = rate_id;
+    f.data[5] = 16;
+    for (unsigned i = 0; i < 16; i++)
+        f.data[6 + i] = ack_payload[i];
+    upstream(&f);
 }
 static void wave_poll(void) {
     if (paused || command_pending || !wave_active)
@@ -667,9 +818,13 @@ static void reset_epoch(void) {
 #endif
 #ifdef P2_DUAL_RX
     p2_demod_init(&demod, rate_id);
+    rx_reset();
+    rx_tx_count = 0;
 #endif
 #elif NODE == 2
     p2_demod_init(&demod, rate_id);
+    rx_reset();
+    rx_tx_count = 0;
     ack_pending = ack_have = false; /* old-epoch payloads are not echoed */
     wave_active = wave_wait = false;
     wave_id = 0;
@@ -881,6 +1036,11 @@ static void process_frame(unsigned link, p2_frame_t *f) {
             resume_mask |= 1u << link;
             return;
         }
+    }
+    if (f->type == P2_RX_STATUS || (f->type == P2_TX_REFERENCE && f->source == 2)) {
+        /* Receiver reports and #2's echoed ACKs: display only, no BER ledger. */
+        gateway_send(f);
+        return;
     }
     if (f->type == P2_HELLO || f->type == P2_METRICS || f->type == P2_ERROR) {
         if (f->type == P2_METRICS && (f->source == 1 || f->source == 2) && f->run == run_id &&
@@ -1115,6 +1275,7 @@ int main(void) {
                 demod.index = first;
             }
             p2_demod_samples(&demod, block, 256, demodulated, 0);
+            rx_block(block, 256);
             sensor[0] = (uint16_t)(adc_aux_sum >> 8);
             sensor[1] = sensor[2] = 0; /* PA1/PC0 are not sampled in this build */
             slider_update(adc_aux_sum);
@@ -1138,6 +1299,7 @@ int main(void) {
                 reference_valid = false;
             }
             p2_demod_samples(&demod, block, 256, demodulated, 0);
+            rx_block(block, 256);
             if (board_ms - scope_time >= 50) {
                 scope_time = board_ms;
                 if (!wave_active) {
@@ -1159,6 +1321,9 @@ int main(void) {
             control_tick = board_ms;
             command_poll();
         }
+#if NODE == 2 || defined(P2_DUAL_RX)
+        rx_report_poll();
+#endif
 #if NODE == 1
         tx_poll();
         GPIOB->BSRR = board_mode ? (1u << 8) : (1u << (8 + 16));

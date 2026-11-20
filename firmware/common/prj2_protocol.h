@@ -12,6 +12,7 @@ enum {
     P2_TX_REFERENCE = 0x10,
     P2_RX_CANDIDATE = 0x11,
     P2_TX_DONE = 0x12,
+    P2_RX_STATUS = 0x13, /* receiver error/status report, #1 and #2 */
     P2_WAVE = 0x20,
     P2_FFT = 0x21,
     P2_METRICS = 0x30,

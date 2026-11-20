@@ -27,9 +27,11 @@ Flash2WS, HCLK72MHz, APB1=36MHz/APB2=72MHz, ADC12MHz. HSE/PLL/ADC calibration은
 
 ## 역방향 광 링크 (#2 → #1)
 
-광 링크는 양방향이다(#1 앞차, #2 뒷차). 역방향 레이저(KY-008 + 2N7000)는 #2의 D7/PA8(TIM1_CH1)이 구동하고, 수신기는 #1의 A2/PA4(BPW34 + TIA)다. 수신기는 #1 속도 빌드(`TX_ON_INPUT=speed`)에만 있다. 이 빌드에서 #1은 PA4(ADC1)와 PA0 슬라이더(ADC2)를 ADC dual regular-simultaneous 모드로 64 kS/s 동시 샘플링한다(DMA ch1, 32-bit word, IRQ 모드에서는 ADC1->DR을 32-bit로 읽음). PA1과 PC0(온도)은 이 빌드에서 샘플링하지 않고 0으로 전송한다.
+광 링크는 양방향이다(#1 앞차, #2 뒷차). 역방향 레이저(KY-008 직결)는 #2의 D7/PA8(TIM1_CH1)이 구동하고, 수신기는 #1의 A2/PA4(BPW34 + TIA)다. 수신기는 #1 속도 빌드(`TX_ON_INPUT=speed`)에만 있다. 이 빌드에서 #1은 PA4(ADC1)와 PA0 슬라이더(ADC2)를 ADC dual regular-simultaneous 모드로 64 kS/s 동시 샘플링한다(DMA ch1, 32-bit word, IRQ 모드에서는 ADC1->DR을 32-bit로 읽음). PA1과 PC0(온도)은 이 빌드에서 샘플링하지 않고 0으로 전송한다.
 
 #2 역방향 송신은 DMA ON에서 DMA1 ch6이 mid-bit 시점의 TIM1_CC3 요청으로 TIM1_CCR1을 쓴다(TIM1_UP의 ch5는 USART1_RX가 쓰므로 CC3를 사용). DMA OFF에서는 TIM1_UP 인터럽트가 대신한다. 속도는 정방향과 같고(Low/Mid/High = 1/2/4 kbit/s) 같은 35 byte NRZ 패킷(같은 부호·타이밍)을 쓴다. 헤더 flags byte(패킷 byte 7)의 bit 3(0x08)이 역방향 프레임 표시이고, 각 수신기는 자기 방향 프레임을 버린다(레이저 반사로 자기 신호를 보는 것을 막는다. PRBS payload로는 위조할 수 없다).
+
+#2(정방향 수신기)와 #1 속도 빌드(ACK 수신기)는 1초마다, 그리고 상태 코드가 바뀐 뒤 100 ms 안에 RX_STATUS(0x13, 44 byte)를 #3으로 보낸다. 오류 코드 0~8, 카운터, contrast/level/peak는 [WEB_CONTROL.md](WEB_CONTROL.md)의 "수신 에러 코드"를 따른다. #2는 보낸 ACK echo도 source 2 TX_REFERENCE(22 byte)로 알려 송수신 데이터 화면에 쓴다.
 
 역방향 프레임은 ACK(echo)다. #2는 CRC·헤더가 맞는 정방향 프레임을 받을 때마다 받은 payload 16 byte를 그대로 담고, 패킷 헤더 seq를 그 정방향 프레임의 광 seq로 한 역방향 프레임을 보낸다. 레이저가 아직 전송 중이면 가장 최근 echo 하나만 남긴다. 정방향 프레임이 없으면 ACK도 없고(keep-alive 없음), 모드/속도 변경 이전(old epoch) payload는 echo하지 않는다. 헤더 flags byte의 bit 4(0x10)는 #2 파란 B1 버튼으로 토글되는 뒷차 정지 요청이며, 새 정방향 프레임 없이 누르면 마지막 echo를 다시 보내 #1이 알게 한다. #1(속도 빌드)은 최근 보낸 payload 8개를 seq별로 보관하고 ACK와 비교한다. 복조한 ACK는 source 1인 RX_CANDIDATE(0x11, 36 byte, 레이아웃 동일, optical_seq = ACK된 정방향 seq)로 #3에 보내고, #3은 변경 없이 Uno/PC/웹으로 전달하며 BER에는 쓰지 않는다(BER는 #1→#2 그대로). status 비트: 0 header ok, 1 aligned, 2 CRC ok, 3 반전 극성, 4 PRBS 시험, **5 echo가 #1이 그 seq로 보낸 값과 일치**, **6 뒷차 정지 요청**. 속도 프레임의 echo payload는 정방향 속도 payload다: [0..1] 슬라이더 ADC(STOP 중 0), [2..3] 속도 %, [8..9] flags(bit13 0x2000 속도 프레임, bit14 0x4000 앞차 STOP). PRBS 시험 프레임은 PRBS byte를 echo한다.
 

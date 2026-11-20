@@ -13,6 +13,7 @@ HELLO = 1
 TX_REFERENCE = 0x10
 RX_CANDIDATE = 0x11
 TX_DONE = 0x12
+RX_STATUS = 0x13
 WAVE = 0x20
 FFT = 0x21
 METRICS = 0x30
@@ -33,6 +34,18 @@ STOP = 9
 ACK_PENDING = 0
 ACK_APPLIED = 1
 ACK_FAILED = 2
+
+RX_ERROR_TEXT = {
+    0: "정상 수신",
+    1: "수신 데이터 없음 (빛 변화 없음 1초)",
+    2: "빛은 있으나 프레임 없음 (3.5초)",
+    3: "체크섬(CRC) 오류",
+    4: "헤더 불일치 (run/epoch/속도)",
+    5: "ACK 내용 불일치",
+    6: "수광 포화 (ADC 최대)",
+    7: "극성 반전 수신",
+    8: "ACK 시간 초과 (1.5초)",
+}
 
 
 @dataclass
@@ -244,3 +257,35 @@ def parse_metrics(data: bytes):
     out = dict(zip(names, vals))
     out.update(window_id=window, fragment=frag, mode=mode, node_id=node)
     return out
+
+
+def parse_rx_status(data: bytes) -> dict:
+    """RX_STATUS (0x13) payload, 44 bytes little-endian."""
+    if len(data) != 44:
+        raise ValueError("RX_STATUS payload length invalid")
+    (rid, node, code, last_event, flags, ok, crc, hdr, mism, tmo, tx, since,
+     contrast, level, peak, _res) = struct.unpack("<IBBBBIIIIIIIHHHH", data)
+    if node not in (1, 2):
+        raise ValueError("RX_STATUS node invalid")
+    return dict(
+        report_id=rid,
+        node=node,
+        code=code,
+        code_text=RX_ERROR_TEXT.get(code, f"알 수 없는 코드 {code}"),
+        last_event=last_event,
+        last_event_text=RX_ERROR_TEXT.get(last_event, f"알 수 없는 코드 {last_event}"),
+        light_changing=bool(flags & 1),
+        saturated=bool(flags & 2),
+        inverted=bool(flags & 4),
+        link_ok=bool(flags & 8),
+        frames_ok=ok,
+        crc_errors=crc,
+        header_errors=hdr,
+        ack_mismatch=mism,
+        ack_timeouts=tmo,
+        tx_frames=tx,
+        ms_since_last_ok=None if since == 0xFFFFFFFF else since,
+        contrast=contrast,
+        level=level,
+        peak=peak,
+    )

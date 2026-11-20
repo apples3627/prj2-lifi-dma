@@ -42,7 +42,7 @@ class SensorTab(QtWidgets.QWidget):
             self.values[key] = value
             if key == "emitter":
                 self.emitter = QtWidgets.QComboBox()
-                self.emitter.addItems(["레이저 · 2N7000", "IR 송신기"])
+                self.emitter.addItems(["레이저", "IR 송신기"])
                 box.addWidget(self.emitter)
                 box.addWidget(
                     QtWidgets.QLabel(
