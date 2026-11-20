@@ -35,6 +35,8 @@ Flash2WS, HCLK72MHz, APB1=36MHz/APB2=72MHz, ADC12MHz. HSE/PLL/ADC calibration은
 
 역방향 프레임은 ACK(echo)다. #2는 CRC·헤더가 맞는 정방향 프레임을 받을 때마다 받은 payload 16 byte를 그대로 담고, 패킷 헤더 seq를 그 정방향 프레임의 광 seq로 한 역방향 프레임을 보낸다. 레이저가 아직 전송 중이면 가장 최근 echo 하나만 남긴다. 정방향 프레임이 없으면 ACK도 없고(keep-alive 없음), 모드/속도 변경 이전(old epoch) payload는 echo하지 않는다. 헤더 flags byte의 bit 4(0x10)는 #2 파란 B1 버튼으로 토글되는 뒷차 정지 요청이며, 새 정방향 프레임 없이 누르면 마지막 echo를 다시 보내 #1이 알게 한다. #1(속도 빌드)은 최근 보낸 payload 8개를 seq별로 보관하고 ACK와 비교한다. 복조한 ACK는 source 1인 RX_CANDIDATE(0x11, 36 byte, 레이아웃 동일, optical_seq = ACK된 정방향 seq)로 #3에 보내고, #3은 변경 없이 Uno/PC/웹으로 전달하며 BER에는 쓰지 않는다(BER는 #1→#2 그대로). status 비트: 0 header ok, 1 aligned, 2 CRC ok, 3 반전 극성, 4 PRBS 시험, **5 echo가 #1이 그 seq로 보낸 값과 일치**, **6 뒷차 정지 요청**. 속도 프레임의 echo payload는 정방향 속도 payload다: [0..1] 슬라이더 ADC(STOP 중 0), [2..3] 속도 %, [8..9] flags(bit13 0x2000 속도 프레임, bit14 0x4000 앞차 STOP). PRBS 시험 프레임은 PRBS byte를 echo한다.
 
+**반이중(half duplex) 시간 배분**: 두 레이저가 동시에 켜지면 각 수신기가 자기 레이저 빛(반사·전기적 결합)을 함께 받아 프레임이 깨진다. 그래서 #1은 프레임을 보낸 뒤 ACK 슬롯(자기 프레임 + #2 복조 지연 + echo 프레임 + 100 ms = 2×프레임 시간 + 100 ms, Low 약 676 ms) 동안 다음 프레임을 보내지 않고, 일치하는 ACK가 오면 5 ms 뒤 바로 채널을 연다. 속도 변경 후 300 ms 확인 프레임과 PRBS 연속 송신도 이 규칙을 따른다(PRBS 시험의 초당 프레임 수는 약 절반이 된다).
+
 #3↔#1은 USART3(PB10/PB11)을 사용한다. DMA1 채널 2/3을 SPI 경로에 할당하므로 #3의 USART3은 DMA ON/OFF 두 모드에서 인터럽트로 처리한다. 두 모드 비교에서 이 링크의 처리 방식은 동일하다.
 
 #3의 SPI 송신은 SPI TXE DMA 요청을 쓰지 않고 **40µs 주기의 TIM3 update 요청**으로1byte씩 SPI_DR에 쓴다. SCK는562.5kHz이고 한 byte를 전송하는 시간은약14.22µs다. 사이에약25.78µs의 여유가 생겨 Uno가 single-buffered SPDR에 다음 byte를 넣을 수 있다. DMA ON에서 이 byte pacing도 CPU 없이 동작한다. DMA OFF에서는 같은 TIM3 update ISR이 동일 주기로 SPI_DR에 쓴다. 최대 지속 payload clocking은25KB/s 미만이며 READY/CS 처리 시간을 포함하면 조금 더 낮다.

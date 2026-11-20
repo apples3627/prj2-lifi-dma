@@ -138,6 +138,13 @@ static bool sent_match(uint32_t seq, const uint8_t *payload) {
 }
 static uint32_t optical_seq;
 static bool was_emitting;
+/* Half duplex: after a frame #1 stays silent until the rear car's ACK has
+ * arrived or its slot has passed, so the two lasers never overlap (each
+ * receiver also picks up its own laser by reflection/coupling). ACK slot =
+ * our frame + #2's decode delay + the echo frame + margin. */
+static uint32_t ack_wait_until;
+/* One NRZ bit is 1/0.5/0.25 ms, so a frame lasts 288/144/72 ms. */
+static uint32_t frame_ms(void) { return (uint32_t)P2_OPTICAL_CHIPS >> (rate_id > 2 ? 0 : rate_id); }
 /* Slide potentiometer (ELB030638, 0..5 V) sets the car speed 0..100 %. Its
  * output reaches PA0 through 10k/15k (5 V -> ~3.0 V, ADC ~3720), the wiring
  * the Little Highway web simulator assumes. A frame is sent when the speed
@@ -221,7 +228,7 @@ static void tx_poll(void) {
         stop_pressed = false;
         return;
     }
-    if (optical_busy())
+    if (optical_busy() || (int32_t)(board_ms - ack_wait_until) < 0)
         return;
     uint16_t field0 = 0, field1 = 0, flags = 0;
     if (test_pattern) {
@@ -274,6 +281,7 @@ static void tx_poll(void) {
     rx_tx_count++;
     optical_start(tx_packet, rate_id);
     was_emitting = true;
+    ack_wait_until = board_ms + 2u * frame_ms() + 100u;
 }
 #endif
 #if NODE == 2 || defined(P2_DUAL_RX)
@@ -466,8 +474,12 @@ static void demodulated(const uint8_t *body, uint32_t start, uint8_t spc, bool i
         rx.inverted = inverse;
 #ifdef P2_DUAL_RX
         sent_frame_t *e = &sent[p2_u32(body + 6) % SENT_HISTORY];
-        if (e->valid && e->seq == p2_u32(body + 6))
+        if (e->valid && e->seq == p2_u32(body + 6)) {
             e->acked = true;
+            /* The echo is over: free the channel after a short guard. */
+            if ((int32_t)(ack_wait_until - (board_ms + 5u)) > 0)
+                ack_wait_until = board_ms + 5u;
+        }
         if (!(status & 32u)) {
             rx.ack_mismatch++;
             rx_event(RXE_ACK_MISMATCH);
@@ -709,6 +721,7 @@ static void reset_epoch(void) {
     for (unsigned i = 0; i < SENT_HISTORY; i++)
         sent[i].valid = false;
     stop_pressed = false;
+    ack_wait_until = board_ms;
     p2_demod_init(&demod, rate_id);
     rx_reset();
     rx_tx_count = 0;
