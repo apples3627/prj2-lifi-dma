@@ -7,7 +7,7 @@ static const uint8_t channels[] = {0, 1, 10};
 static const char columns[] = "ms,vrx,vry,temp,sw,pa6\r\n";
 #elif NODE == 2
 static const uint8_t channels[] = {0};
-static const char columns[] = "ms,flame_ao,min,max,span,samples\r\n";
+static const char columns[] = "ms,pd_ao,min,max,span,samples\r\n";
 #elif NODE == 3
 static const uint8_t channels[] = {0};
 static const char columns[] = "ms,light_ao,min,max,span,samples\r\n";

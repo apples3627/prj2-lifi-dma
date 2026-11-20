@@ -1,6 +1,6 @@
 # STM32 세 노드 구현
 
-`firmware/stm32/Makefile`은 `NODE=1/2/3`으로 같은 소스에서 각 보드 이미지를 만든다. startup/vector, linker script, 주변장치 초기화, ISR, foreground 처리가 모두 포함되어 있다. 최종 검증에서 Flash 약9.4/10.3/13.4KB, 정적 RAM 약5.7/8.3/10.2KB이며, linker는 최소3KB의 스택 여유를 요구한다. 정확한 현재 크기는 빌드 출력과 map 파일로 확인한다.
+`firmware/stm32/Makefile`은 `NODE=1/2/3`으로 같은 소스에서 각 보드 이미지를 만든다. startup/vector, linker script, 주변장치 초기화, ISR, foreground 처리가 모두 포함되어 있다. 최종 검증에서 Flash 약9.2/10.8/13.4KB, 정적 RAM 약5.6/8.6/10.6KB이며, linker는 최소3KB의 스택 여유를 요구한다. 정확한 현재 크기는 빌드 출력과 map 파일로 확인한다.
 
 ## 파일과 제어 방식
 
@@ -35,7 +35,25 @@ Flash2WS, HCLK72MHz, APB1=36MHz/APB2=72MHz, ADC12MHz. HSE/PLL/ADC calibration은
 
 35byte packet →560 Manchester chips+8 dark guard.1/2/4kbit/s는2/4/8kchip/s다. 송신기는 CCR preload의1update 지연과 끝 guard를 반영해 prime/종료한다. ADC scan은48표본 버퍼, 수신은512표본(256점×2), LDR은32표본 버퍼다.
 
-수신기는 칩당32/16/8개의 sampling phase와 두 Manchester pairing phase를 추적하여 preamble/sync를 찾는다. 같은 광 frame의 위상별 중복 후보는 제거한다. CRC 실패 payload도 후보로 보낸다. 이 구현은 고정된 세 속도와 짧은 프레임에 맞춘 것으로, 긴 패킷의 clock recovery PLL이나 FEC는 포함하지 않는다. 센서 응답/포화/조준은 실제 검증 대상이다.
+수신기는 칩당32/16/8개의 sampling phase와 두 Manchester pairing phase를 추적하여 preamble/sync를 찾는다. CRC 실패 payload도 후보로 보낸다.
+
+BPW34 TIA 출력에 맞춘 slicer(`p2_demod_samples`):
+
+- **Manchester 평균 임계값**: Manchester bit는 ON chip 하나와 OFF chip 하나로 이루어지므로, 최근 4 chip 평균이 eye의 중간값이 된다. 주변광 DC, VREF, TIA offset이 바뀌어도 임계값이 따라간다. 이전 구현은 256표본 block의 (min+max)/2를 사용해 잡음 peak 하나에 임계값이 흔들렸다.
+- **중앙 정렬 boxcar**: 판정 값은 chip의 1/4 길이(8/4/2표본) 이동평균이며, 평균 창의 정중앙 표본에 맞춰 비교한다. 잡음이 √L배 줄고, 조명 깜박임 같은 선형 drift는 평균과 판정 값에 똑같이 들어가 상쇄된다. 대가로 판정이 2 chip 늦어지며 시작 표본 추정에서 보정한다.
+- **contrast gate**: 현재·직전 block의 ADC 변화폭이 40 count 미만이면 광 신호가 없다고 보고 slicer를 0으로 고정한다.
+- **중앙 위상 선택**: 같은 frame을 복조한 위상들은 한 chip 시간 안에 모두 끝난다. 이 중 CRC를 통과한 위상들의 가운데 위상을 보고한다(통과 위상이 없으면 전체의 가운데). 이전 구현은 가장 먼저 끝난, 즉 chip 경계에 가장 가까운 위상을 보고했다. `start_sample_index`는 통과 위상 범위의 중앙에서 계산해 #3 OOK SNR 정렬 오차가 약 ±2표본이다.
+
+시뮬레이션 채널(TIA 35kHz pole, 가우스 잡음, 100Hz 조명 깜박임, 200 frame) 비교 결과. 수치는 CRC OK frame 수다. 실물 광학 측정이 아니다.
+
+| 신호폭 / 잡음σ / 깜박임 (ADC count) | 속도 | 이전 | 현재 |
+|---|---|---|---|
+| 200 / 30 / 0 | Low | 131 | 200 |
+| 200 / 40 / 0 | High | 47 | 200 |
+| 100 / 30 / 0 | Low | 0 | 200 |
+| 300 / 20 / 400 | Low | 0 | 200 |
+| 300 / 20 / 800 | High | 0 | 200 |
+| 1500 / 5 / 0 | Low/Mid/High | 199/199/200 | 200/200/200 | 이 구현은 고정된 세 속도와 짧은 프레임에 맞춘 것으로, 긴 패킷의 clock recovery PLL이나 FEC는 포함하지 않는다. 센서 응답/포화/조준은 실제 검증 대상이다.
 
 #1은 부팅 후 #3의 응답을 기다리지 않고 광 송신을 시작한다. TX_REFERENCE와 TX_DONE은 각각 UART 송신 큐에 등록을 시도한다. #3은32개의 유선 reference ledger를 관리한다. 참조와 TX_DONE을 모두 받은 frame을 전송 분모에 넣고1초 deadline 후 미수신을 확정한다. payload가 정렬 가능한 경우 CRC 실패여도 BER에 포함한다. 정렬 불가능 후보는 BER 분모에서 제외하고 unaligned로 알린다. 유선 손상/누락이나 수신 표본 손실이 확인되면 reference valid를 내린다.
 

@@ -27,7 +27,7 @@ class SensorTab(QtWidgets.QWidget):
             (
                 ("light", "#3 조도 센서"),
                 ("joystick", "#1 조이스틱"),
-                ("flame", "#2 Flame 센서 · KY-026"),
+                ("flame", "#2 BPW34 수광부 · MCP6022 TIA"),
                 ("emitter", "#1 광원 · D12 / PA6"),
             )
         ):
@@ -41,7 +41,7 @@ class SensorTab(QtWidgets.QWidget):
             self.values[key] = value
             if key == "emitter":
                 self.emitter = QtWidgets.QComboBox()
-                self.emitter.addItems(["연결한 광원 선택", "IR 송신기", "레이저"])
+                self.emitter.addItems(["레이저 · 2N7000", "IR 송신기"])
                 box.addWidget(self.emitter)
                 box.addWidget(
                     QtWidgets.QLabel(

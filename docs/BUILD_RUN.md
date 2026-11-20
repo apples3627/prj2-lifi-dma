@@ -148,7 +148,7 @@ python -m pc.dashboard --simulate --headless --duration 5
 | Uno만 보이고 STM32 상태 없음 | READY/MISO/CS 방향·레벨 변환, #3 이미지, SPI 연결 |
 | #3만 보이고 #1 없음 | #3 USART3 PB10/PB11, TX↔RX 교차, #1 firmware |
 | #2 없음 | PA9↔PA10 연결, #2 firmware, 공통GND |
-| AO 고정/포화 | Flame AO 사용 여부,0~3.3V 범위, 수광 극성·주변광·광원 파장 |
+| PA0 고정/포화 | BPW34 cathode/anode 방향, MCP6022 3.3V 전원·VREF≈0.3V, Rf 값(포화 시 낮춤), 수광 후드·레이저 조준 |
 | Low만 되고 High 실패 | 센서 응답/광량/배선 확인; 허용 속도를 낮춰 시험 |
 | 지터가 N/A | #2 PA6→PB7 점퍼, diagnostic 결과 valid/overcapture; 실제 ADC aperture 지터와는 다른 지표 |
 | CPU가 N/A | baseline calibration과 valid flags, clock error 여부 |

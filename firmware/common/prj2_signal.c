@@ -42,7 +42,51 @@ void p2_prbs_payload(uint8_t *p, uint32_t seq) {
 void p2_demod_init(p2_demod_t *d, uint8_t rate) {
     *d = (p2_demod_t){0};
     d->samples_per_chip = (uint8_t)(32u >> (rate > 2 ? 0 : rate));
+    d->box_length = (uint8_t)(d->samples_per_chip / 4u);
     d->threshold = 2048;
+}
+static unsigned demod_window(const p2_demod_t *d) {
+    return P2_DEMOD_MEAN_CHIPS * d->samples_per_chip;
+}
+/* Samples between the newest one and the newest sample of the boxcar. */
+static unsigned demod_delay(const p2_demod_t *d) {
+    return demod_window(d) / 2u - d->box_length / 2u;
+}
+static void demod_prime(p2_demod_t *d, uint16_t v) {
+    unsigned window = demod_window(d);
+    for (unsigned i = 0; i < window; i++)
+        d->history[i] = v;
+    d->history_sum = (uint32_t)v * window;
+    d->box_sum = (uint32_t)v * d->box_length;
+    d->history_pos = 0;
+    d->primed = true;
+}
+static bool demod_crc_ok(const p2_bit_decoder_t *s) { return prj2_crc8(s->bytes, 28) == s->bytes[28]; }
+/* All chip phases of one frame complete within one chip period. Report the
+ * centre phase of the CRC-valid run (or of all phases when none passed), so
+ * that the decision is taken away from chip edges. */
+static void demod_emit(p2_demod_t *d, p2_demod_callback cb, void *ctx) {
+    uint8_t chosen[64];
+    unsigned n = 0;
+    for (unsigned i = 0; i < d->group_n; i++)
+        if (demod_crc_ok(&d->states[d->group[i]]))
+            chosen[n++] = d->group[i];
+    if (!n)
+        for (unsigned i = 0; i < d->group_n; i++)
+            chosen[n++] = d->group[i];
+    d->group_open = false;
+    d->group_n = 0;
+    const p2_bit_decoder_t *centre = &d->states[chosen[n / 2]];
+    uint32_t first = d->states[chosen[0]].start, last = d->states[chosen[n - 1]].start;
+    /* Without noise the usable phases span [L/2, spc-1] after chip start,
+     * where L is the boxcar length. */
+    uint32_t start = first + (last - first) / 2u - demod_delay(d) -
+                     (d->box_length / 2u + d->samples_per_chip - 1u) / 2u;
+    if (!d->have_frame || (uint32_t)(start - d->last_frame) > 64u) {
+        d->last_frame = start;
+        d->have_frame = true;
+        cb(centre->bytes, start, d->samples_per_chip, centre->inverted, ctx);
+    }
 }
 void p2_demod_samples(p2_demod_t *d, const uint16_t *p, uint16_t n, p2_demod_callback cb,
                       void *ctx) {
@@ -53,13 +97,32 @@ void p2_demod_samples(p2_demod_t *d, const uint16_t *p, uint16_t n, p2_demod_cal
         if (p[i] > high)
             high = p[i];
     }
-    if (high - low > 32)
-        d->threshold = (uint16_t)((low + high) / 2);
+    d->contrast = n ? (uint16_t)(high - low) : 0;
+    /* Dark or steady blocks carry no OOK edges; keep the slicer quiet. The
+     * slicer lags by half the mean window, so the previous block counts too. */
+    bool now_active = d->contrast >= P2_DEMOD_MIN_CONTRAST;
+    bool active = now_active || d->was_active;
+    d->was_active = now_active;
+    if (n && !d->primed)
+        demod_prime(d, p[0]);
+    const unsigned window = demod_window(d), box = d->box_length, mask_w = window - 1u;
+    const unsigned delay = demod_delay(d);
     const uint64_t sync = UINT64_C(0x55555555d391), mask = UINT64_C(0xffffffffffff);
     for (unsigned i = 0; i < n; i++, d->index++) {
+        if (d->group_open && (uint32_t)(d->index - d->group_first) > d->samples_per_chip)
+            demod_emit(d, cb, ctx);
+        uint16_t v = p[i];
+        unsigned pos = d->history_pos;
+        d->history_sum += v - d->history[pos];
+        d->history[pos] = v;
+        /* Boxcar of the samples [delay, delay+box) behind the newest one. */
+        d->box_sum += d->history[(pos - delay) & mask_w] - d->history[(pos - delay - box) & mask_w];
+        d->history_pos = (uint16_t)((pos + 1u) & mask_w);
         unsigned phase = d->index % d->samples_per_chip;
         unsigned parity = (d->index / d->samples_per_chip) & 1u;
-        uint8_t curr = p[i] > d->threshold, prev = d->previous[phase];
+        /* box_sum/box > history_sum/window, kept in integers. */
+        uint8_t curr = active && d->box_sum * window > d->history_sum * box;
+        uint8_t prev = d->previous[phase];
         d->previous[phase] = curr;
         if (!d->initialized[phase]) {
             d->initialized[phase] = 1;
@@ -74,13 +137,15 @@ void p2_demod_samples(p2_demod_t *d, const uint16_t *p, uint16_t n, p2_demod_cal
             if (++s->bit == 8) {
                 s->bit = 0;
                 if (++s->used == 29) {
-                    if (!d->have_frame || (uint32_t)(s->start - d->last_frame) > 64u) {
-                        d->last_frame = s->start;
-                        d->have_frame = true;
-                        cb(s->bytes, s->start, d->samples_per_chip, s->inverted, ctx);
-                    }
                     s->active = 0;
                     s->shift = 0;
+                    if (!d->group_open) {
+                        d->group_open = true;
+                        d->group_first = d->index;
+                        d->group_n = 0;
+                    }
+                    if (d->group_n < sizeof d->group)
+                        d->group[d->group_n++] = (uint8_t)(phase * 2 + parity);
                 }
             }
         } else if (pair) {
@@ -89,7 +154,7 @@ void p2_demod_samples(p2_demod_t *d, const uint16_t *p, uint16_t n, p2_demod_cal
                 s->inverted = s->shift != sync;
                 s->active = 1;
                 s->used = s->bit = 0;
-                /* Estimate beginning of first chip from the sampled chip midpoint. */
+                /* Phase-local start of the first chip; refined in demod_emit. */
                 s->start = d->index - 95u * d->samples_per_chip;
                 for (unsigned j = 0; j < 29; j++)
                     s->bytes[j] = 0;
@@ -97,6 +162,7 @@ void p2_demod_samples(p2_demod_t *d, const uint16_t *p, uint16_t n, p2_demod_cal
         } else
             s->shift = 0;
     }
+    d->threshold = (uint16_t)(d->history_sum / window);
 }
 
 /* Q15 sin/cos table is generated at build-independent source time.
