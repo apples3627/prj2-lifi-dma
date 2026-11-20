@@ -17,11 +17,7 @@
  * payload는 헤더(20 B)와 끝의 CRC16(2 B)을 뺀 프레임 payload를 가리키는 DataView다.
  * 광 링크는 단방향(#1 → #2)이다. 화면은 linkLog.streams['1tx'|'2rx'] (최신이 앞),
  * linkLog.status[2], linkLog.events, linkLog.rearState(뒷차 브레이크 상태)를 그리면 된다.
- *
- * 브레이크 명령 (웹 → #3 → #2):
- *   import { encodeBrakeCommand } from './link-monitor.js';
- *   const wire = encodeBrakeCommand({ id: commandId, run, epoch, value: 450 }); // 0..1000 (0.1 %)
- *   await writer.write(wire);   // COBS 프레임 + 끝 0x00, 그대로 시리얼에 쓴다
+ * 브레이크는 자동이다(앞차 감속량에 비례해 돌고 약 0.7초 뒤 해제). 명령 인코더는 없다.
  */
 
 export const RX_STATUS = 0x13;
@@ -88,8 +84,8 @@ export function parseLinkFrame(type, source, payload) {
       linkOk: !!(flags & 1),
       moving: !!(flags & 2),
       frontStop: !!(flags & 4),
-      buttonHeld: !!(flags & 8),
-      source: payload.getUint8(13), // 0 없음, 1 B1, 2 명령
+      releasing: !!(flags & 8), // 모터가 0°로 돌아가는 중
+      source: ({ 3: 'decel', 4: 'stop' })[payload.getUint8(13)] ?? null, // 0 없음(null), 3 앞차 감속, 4 앞차 정지
       forwardSeq: payload.getUint16(14, true),
     };
   }
@@ -154,68 +150,4 @@ export function createLinkLog(limit = 50) {
       return rearState;
     },
   };
-}
-
-// ---- 브레이크 명령 인코더 (CONTROL opcode 11 SET_BRAKE) ----
-
-export const SET_BRAKE = 11;
-
-function crc16(bytes) {
-  let crc = 0xffff;
-  for (const b of bytes) {
-    crc ^= b << 8;
-    for (let i = 0; i < 8; i++) crc = crc & 0x8000 ? ((crc << 1) ^ 0x1021) & 0xffff : (crc << 1) & 0xffff;
-  }
-  return crc;
-}
-
-function cobsEncode(raw) {
-  const out = [0];
-  let codeIndex = 0;
-  let code = 1;
-  for (const b of raw) {
-    if (b === 0) {
-      out[codeIndex] = code;
-      codeIndex = out.length;
-      out.push(0);
-      code = 1;
-    } else {
-      out.push(b);
-      code++;
-      if (code === 0xff) {
-        out[codeIndex] = code;
-        codeIndex = out.length;
-        out.push(0);
-        code = 1;
-      }
-    }
-  }
-  out[codeIndex] = code;
-  return out;
-}
-
-/** value: 0..1000 (0.1 %, 1000 = 90°). 반환: COBS 인코딩 + 끝 0x00 프레임 (Uint8Array). */
-export function encodeBrakeCommand({ id, run, epoch, value }) {
-  const raw = new Uint8Array(20 + 10 + 2);
-  const v = new DataView(raw.buffer);
-  v.setUint8(0, 1); // version
-  v.setUint8(1, 0x40); // CONTROL
-  v.setUint8(2, 0); // source (web)
-  v.setUint8(3, 0); // flags
-  v.setUint16(4, run & 0xffff, true);
-  v.setUint16(6, epoch & 0xffff, true);
-  v.setUint32(8, id >>> 0, true); // seq = command id
-  v.setUint32(12, 0, true); // timestamp
-  v.setUint16(16, 10, true); // length
-  v.setUint16(18, 0, true); // reserved
-  v.setUint32(20, id >>> 0, true);
-  v.setUint8(24, SET_BRAKE);
-  v.setUint8(25, 0);
-  v.setUint8(26, 0);
-  v.setUint8(27, 0);
-  v.setUint16(28, Math.max(0, Math.min(1000, Math.round(value))), true);
-  v.setUint16(30, crc16(raw.subarray(0, 30)), true);
-  const enc = cobsEncode(raw);
-  enc.push(0);
-  return Uint8Array.from(enc);
 }

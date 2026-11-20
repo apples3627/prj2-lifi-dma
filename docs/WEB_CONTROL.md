@@ -47,7 +47,6 @@ payload `<IBBBBH` (10B):
 | 7 | GET_STATUS | 유지 |
 | 8 | START | 유지 |
 | 9 | STOP | 유지 |
-| 11 | SET_BRAKE (뒷차 브레이크, 아래 절) | 유지 |
 
 **반드시 지킬 것**
 
@@ -133,37 +132,23 @@ BER = error_bits / compared_bits. node 3 fragment 0의 flags bit3이 켜져 있�
 
 제거됨. 광 링크는 #1 → #2 단방향이며 source 1 RX_CANDIDATE(ACK)와 source 2 TX_REFERENCE는 더 이상 나오지 않는다.
 
-## SET_BRAKE (CONTROL opcode 11)
+## SET_BRAKE
 
-웹/PC가 뒷차(#2) 스텝모터 브레이크 각도를 지정하는 명령이다. 프레임은 2절의 CONTROL과 같고 header의 `epoch`는 **현재 epoch**(epoch 변경·일시 정지 없음)다. payload `<IBBBBH` (10B):
-
-| offset | 필드 | 값 |
-|---|---|---|
-| 0 | command_id u32 | 기존 명령과 같은 규칙 (1부터 증가, 0x40000000 미만) |
-| 4 | opcode u8 | 11 |
-| 5 | mode u8 | 0 |
-| 6 | rate u8 | 0 |
-| 7 | reserved u8 | 0 |
-| 8 | value u16 | 브레이크 0~1000 (0.1 %, 1000 = 90°) |
-
-- #3이 #2로 중계하고 즉시 ACK APPLIED(applied_epoch = 현재 epoch)를 돌려준다.
-- 1000을 넘는 값은 무시된다. 실제 해상도는 90° / `BRAKE_PULSES_90`이다(기본 펄스 1개 = 1.8° = 2 %, 마이크로스텝을 쓰면 더 세밀).
-- 웹 명령은 90°를 약 0.4초에 움직인다. 해제는 value = 0.
-- `web/link-monitor.js`의 `encodeBrakeCommand({id, run, epoch, value})`가 COBS + 0x00까지 붙은 전체 프레임을 만든다. 예(run=0x1234, epoch=5, id=7, value=450): `03014001043412050207010101010101020a010102070101020b010105c201411d00`
+제거됨. 뒷차 브레이크는 앞차 감속에 따라 #2가 자동으로 표현하며 opcode 11은 없다(#3은 중계하지 않고 #2는 무시한다).
 
 ## REAR_STATE (type 0x14, source 2, 16 B)
 
-#2가 브레이크 이동 중이거나 방금 바뀐 동안 100 ms마다, 그 외에는 1초마다 보낸다. #3이 그대로 전달한다. little-endian.
+#2가 모터 이동 중이거나 방금 바뀐 동안 100 ms마다, 그 외에는 1초마다 보낸다. #3이 그대로 전달한다. little-endian.
 
 | offset | 필드 |
 |---|---|
 | 0 | report_id u32 |
 | 4 | front_speed_x10 u16 (0.1 %, 마지막 정상 속도 프레임 기준; 앞차 STOP이면 0; 0xFFFF = 아직 없음) |
 | 6 | brake_angle_x10 u16 (0.1°, 0..900) |
-| 8 | brake_target_x10 u16 |
-| 10 | rear_speed_x10 u16 (0.1 %, = front × (1 − angle/90°); 0xFFFF = 없음) |
-| 12 | flags u8: bit0 정방향 링크 OK(3.5초 안에 정상 프레임), bit1 모터 움직임, bit2 앞차 STOP, bit3 B1 누르는 중 |
-| 13 | brake_source u8: 0 없음, 1 B1, 2 명령 |
+| 8 | brake_target_x10 u16 (모터가 향하는 각도) |
+| 10 | rear_speed_x10 u16 (0.1 %, = front_speed_x10; 0xFFFF = 없음) |
+| 12 | flags u8: bit0 정방향 링크 OK(3.5초 안에 정상 프레임), bit1 모터 움직임, bit2 앞차 STOP, bit3 해제 중(모터가 0°로 돌아가는 중) |
+| 13 | brake_source u8: 0 없음, 3 앞차 감속, 4 앞차 정지 (1, 2는 쓰지 않음) |
 | 14 | 마지막 정방향 광 seq 하위 16 bit u16 |
 
 km/h = % × 1.2 (0~100 % ↔ 0~120 km/h). 기준 구현은 `pc/protocol.py`의 `parse_rear_state`다.
@@ -218,7 +203,7 @@ PC 대시보드의 "송수신 데이터" 탭(`pc/link_tab.py`)과 웹 모듈 `we
 | #2 수신 | RX_CANDIDATE source 2 | 정방향 수신. bit0 헤더 OK, bit2 CRC OK, bit3 반전, bit4 PRBS. CRC 실패 프레임도 bit2 = 0으로 보고된다 |
 
 - 이벤트 목록: 노드의 `code`가 바뀔 때마다 시간·노드·코드·문구를 남긴다.
-- 뒷차 브레이크 상태(REAR_STATE)는 한 줄로 각도·뒷차 속도를 보여준다.
+- 뒷차 브레이크 상태(REAR_STATE)는 한 줄로 각도·출처(앞차 감속/앞차 정지)·해제 중·뒷차 속도(= 앞차 속도)를 보여준다.
 
 웹에서는 `web/link-monitor.js`를 사이트의 `prj2.js` 옆에서 import한다. 사이트의 `createUnoReader`가 `decodeFrame`에 성공한 뒤 (기존처럼 `raw[3] & 4` invalid 플래그 프레임을 먼저 버리고) `parseLinkFrame(raw[1], raw[2], payload)`를 호출해 결과를 `createLinkLog().push(entry, performance.now())`에 넣는다. `payload`는 헤더 20 byte와 끝 CRC16 2 byte를 뺀 `DataView`다. 화면은 `log.streams['1tx'|'2rx']`(최신 먼저), `log.status[2]`(최근 RX_STATUS), `log.events`, `log.rearState`(최근 REAR_STATE)를 그리면 된다. 자세한 호출 예는 파일 맨 위 주석에 있다.
 

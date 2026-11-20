@@ -361,19 +361,19 @@ static void rx_report_poll(void) {
 }
 
 /* ---- Rear-car brake: SBD-KH56KM2-901 with built-in driver ----
- * The module takes STP (step pulse), DIR and EN on opto inputs with a COM
- * terminal. Default wiring: COM -> +5 V, inputs pulled low by #2 through
- * open-drain outputs on 5 V-tolerant pins (STP = D7/PA8, DIR = D6/PB10,
- * EN = D5/PB4). Build with BRAKE_COM_GND=1 when COM goes to GND instead:
- * the pins then drive push-pull, active high.
- * Brake travel 0..90 deg = 0..BRAKE_PULSES_90 pulses (default 50 = 1.8 deg
- * per pulse at full step; set it to match the driver's microstep switch).
- * The rear car's speed = received front speed x (1 - angle / 90 deg); the
- * front car is not affected. B1: hold (> 300 ms) to tighten slowly, stays
- * where released; tap to release. CONTROL opcode 11 sets it from the web.
- * Commands take ~0.4 s for 90 deg, holding B1 ~2.5 s. EN is left inactive
- * (driver enabled) unless BRAKE_EN_FREE=1, which asserts EN while the
- * brake is fully released to let the shaft turn freely. */
+ * The stepper shows how hard the rear car brakes: when the front car's
+ * speed (received over light) drops, the motor turns, and the faster the
+ * drop, the further it turns. Angle = deceleration / BRAKE_FULL_DECEL x 90
+ * deg (default 100 %/s -> 90 deg, i.e. full speed to 0 in one second), the
+ * peak is held while the front keeps slowing and released 0.7 s after the
+ * last drop or as soon as the front speeds up again. Front STOP -> 90 deg
+ * until STOP clears. Lost link (3.5 s) -> released. The rear car's speed is
+ * the front speed it receives; the motor only expresses the braking.
+ * Module inputs (opto, COM): STP = D7/PA8, DIR = D6/PB10, EN = D5/PB4, all
+ * 5 V tolerant. COM -> +5 V: open-drain, pulled low = active (default);
+ * BRAKE_COM_GND=1: push-pull, active high. 90 deg = BRAKE_PULSES_90 pulses
+ * (default 50 = full step, set it to the driver's microstep switch); the
+ * motor covers 90 deg in ~0.4 s. EN stays inactive unless BRAKE_EN_FREE=1. */
 #ifndef BRAKE_PULSES_90
 #define BRAKE_PULSES_90 50
 #endif
@@ -386,17 +386,19 @@ static void rx_report_poll(void) {
 #ifndef BRAKE_EN_FREE
 #define BRAKE_EN_FREE 0
 #endif
-enum { BRAKE_STEPS = BRAKE_PULSES_90, BRAKE_HOLD_MS = 300u };
-enum { BRAKE_CMD_TRAVEL_MS = 400u, BRAKE_HOLD_TRAVEL_MS = 2500u };
-enum { BRAKE_SRC_NONE = 0, BRAKE_SRC_BUTTON = 1, BRAKE_SRC_COMMAND = 2 };
+#ifndef BRAKE_FULL_DECEL
+#define BRAKE_FULL_DECEL 100 /* %/s of front-speed drop that gives 90 deg */
+#endif
+enum { BRAKE_STEPS = BRAKE_PULSES_90, BRAKE_TRAVEL_MS = 400u, BRAKE_RELEASE_MS = 700u };
+enum { BRAKE_SRC_NONE = 0, BRAKE_SRC_DECEL = 3, BRAKE_SRC_STOP = 4 };
 enum { BRAKE_STP_PIN = 8, BRAKE_DIR_PIN = 10, BRAKE_EN_PIN = 4 }; /* PA8, PB10, PB4 */
 static int32_t brake_pos, brake_target;
-static uint32_t brake_step_at, brake_pressed_at, brake_button_changed, brake_report_at;
-static bool brake_button_raw, brake_button_stable, brake_holding, brake_dir_up;
+static uint32_t brake_step_at, brake_decel_at, brake_report_at;
+static bool brake_dir_up;
 static uint8_t brake_source;
 /* Last valid forward speed frame: speed in 0.1 % (0xFFFF = none). */
 static uint16_t forward_speed_x10 = 0xffffu;
-static uint32_t forward_ok_at, forward_seq;
+static uint32_t forward_ok_at, forward_seq, forward_speed_at;
 static bool forward_stop, forward_seen, brake_report_due;
 static uint32_t rear_report_id;
 
@@ -411,21 +413,39 @@ static void brake_set_target(int32_t steps, uint8_t source) {
     if (steps > (int32_t)BRAKE_STEPS)
         steps = BRAKE_STEPS;
     brake_target = steps;
-    brake_source = source;
+    brake_source = steps ? source : BRAKE_SRC_NONE;
     brake_report_due = true;
 }
 static uint16_t brake_angle_x10(int32_t steps) { return (uint16_t)(steps * 900 / BRAKE_STEPS); }
-static uint16_t rear_speed_x10(void) {
-    if (forward_speed_x10 == 0xffffu)
-        return 0xffffu;
-    return (uint16_t)((uint32_t)forward_speed_x10 * (BRAKE_STEPS - (uint32_t)brake_pos) / BRAKE_STEPS);
+/* A new speed frame arrived: compare it with the previous one. */
+static void brake_on_speed(uint16_t speed_x10) {
+    uint32_t now = board_ms;
+    bool had = forward_speed_x10 != 0xffffu && now - forward_speed_at < RX_LINK_MS;
+    if (had && speed_x10 < forward_speed_x10) {
+        uint32_t dt = now - forward_speed_at;
+        if (dt < 50u)
+            dt = 50u;
+        uint32_t rate = (uint32_t)(forward_speed_x10 - speed_x10) * 1000u / dt; /* 0.1 %/s */
+        int32_t steps = (int32_t)((rate * BRAKE_STEPS + BRAKE_FULL_DECEL * 5u) / (BRAKE_FULL_DECEL * 10u));
+        if (steps < 1)
+            steps = 1; /* any drop shows at least one step */
+        if (steps > brake_target)
+            brake_set_target(steps, BRAKE_SRC_DECEL); /* hold the peak */
+        brake_decel_at = now;
+    } else if (had && speed_x10 > forward_speed_x10 && !forward_stop)
+        brake_set_target(0, BRAKE_SRC_NONE); /* front accelerates: release */
+    forward_speed_x10 = speed_x10;
+    forward_speed_at = now;
 }
+static uint16_t rear_speed_x10(void) { return forward_speed_x10; }
 /* REAR_STATE (type 0x14, 16 B): report_id u32, front speed x10 u16 (0.1 %,
  * 0xFFFF none), brake angle x10 u16 (0.1 deg), brake target x10 u16, rear
  * speed x10 u16 (front x (1 - angle/90), 0xFFFF none), flags u8 (bit0 link
- * ok, bit1 motor moving, bit2 front STOP, bit3 B1 held), brake source u8
- * (0 none, 1 B1, 2 command), last forward optical seq low16 u16. Sent every
- * 100 ms while the brake moves or after a change, otherwise every second. */
+ * ok, bit1 motor moving, bit2 front STOP, bit3 releasing), brake source u8
+ * (0 none, 3 front deceleration, 4 front STOP), last forward optical seq
+ * low16 u16. Sent every 100 ms while the brake moves or after a change,
+ * otherwise every second. Rear speed = front speed (the motor only shows
+ * the braking). */
 static void rear_state_report(void) {
     bool moving = brake_pos != brake_target;
     uint32_t period = (moving || brake_report_due) ? 100u : 1000u;
@@ -439,7 +459,8 @@ static void rear_state_report(void) {
     p2_put16(f.data + 8, brake_angle_x10(brake_target));
     p2_put16(f.data + 10, rear_speed_x10());
     f.data[12] = (forward_seen && board_ms - forward_ok_at < RX_LINK_MS ? 1u : 0) |
-                 (moving ? 2u : 0) | (forward_stop ? 4u : 0) | (brake_holding ? 8u : 0);
+                 (moving ? 2u : 0) | (forward_stop ? 4u : 0) |
+                 (moving && brake_target < brake_pos ? 8u : 0);
     f.data[13] = brake_source;
     p2_put16(f.data + 14, (uint16_t)forward_seq);
     if (upstream(&f)) {
@@ -448,28 +469,14 @@ static void rear_state_report(void) {
     }
 }
 static void brake_poll(void) {
-    bool raw = !(GPIOC->IDR & (1u << 13));
-    if (raw != brake_button_raw) {
-        brake_button_raw = raw;
-        brake_button_changed = board_ms;
-    }
-    if (board_ms - brake_button_changed >= 25u && raw != brake_button_stable) {
-        brake_button_stable = raw;
-        if (raw)
-            brake_pressed_at = board_ms;
-        else if (brake_holding) {
-            brake_holding = false;
-            brake_set_target(brake_pos, BRAKE_SRC_BUTTON); /* stay where released */
-        } else
-            brake_set_target(0, BRAKE_SRC_BUTTON); /* tap: release */
-    }
-    if (brake_button_stable && !brake_holding && board_ms - brake_pressed_at >= BRAKE_HOLD_MS) {
-        brake_holding = true;
-        brake_set_target(BRAKE_STEPS, BRAKE_SRC_BUTTON); /* tighten while held */
-    }
+    bool link = forward_seen && board_ms - forward_ok_at < RX_LINK_MS;
+    if (link && forward_stop) {
+        if (brake_target != (int32_t)BRAKE_STEPS || brake_source != BRAKE_SRC_STOP)
+            brake_set_target(BRAKE_STEPS, BRAKE_SRC_STOP);
+    } else if (brake_target && (!link || board_ms - brake_decel_at >= BRAKE_RELEASE_MS))
+        brake_set_target(0, BRAKE_SRC_NONE); /* deceleration over: release */
     uint32_t now = DWT->CYCCNT;
-    uint32_t travel_ms = brake_holding ? BRAKE_HOLD_TRAVEL_MS : BRAKE_CMD_TRAVEL_MS;
-    uint32_t interval = travel_ms * 72000u / BRAKE_STEPS;
+    uint32_t interval = BRAKE_TRAVEL_MS * 72000u / BRAKE_STEPS;
     if (brake_pos != brake_target && now - brake_step_at >= interval) {
         bool up = brake_target > brake_pos;
         if (up != brake_dir_up) {
@@ -525,8 +532,7 @@ static void demodulated(const uint8_t *body, uint32_t start, uint8_t spc, bool i
         if (!(body[1] & 2u) && (flags & (1u << 13))) {
             uint16_t pct = p2_u16(body + 12 + 2);
             forward_stop = (flags & (1u << 14)) != 0;
-            forward_speed_x10 = (uint16_t)((forward_stop ? 0u : (pct > 100u ? 100u : pct)) * 10u);
-            brake_report_due = true;
+            brake_on_speed((uint16_t)((forward_stop ? 0u : (pct > 100u ? 100u : pct)) * 10u));
         }
     }
 }
@@ -767,24 +773,6 @@ static void local_begin(void) {
     local_finished = true;
 }
 static void receive_command(p2_frame_t *f) {
-    if (f->length == 10 && f->data[4] == P2_SET_BRAKE) {
-        /* Brake only concerns #2: no pause, no epoch change. #3 relays it
-         * and answers at once; #2 reports the result in REAR_STATE. */
-        uint16_t value = p2_u16(f->data + 8);
-        if (value > 1000u)
-            return;
-#if NODE == 3
-        p2_frame_t relay = *f;
-        relay.source = 3;
-        relay.seq = sequences[P2_CONTROL]++;
-        uart_send(0, &relay);
-        ack(p2_u32(f->data), P2_ACK_APPLIED, 0);
-#elif NODE == 2
-        brake_set_target((int32_t)((value * (uint32_t)BRAKE_STEPS + 500u) / 1000u), BRAKE_SRC_COMMAND);
-        ack(p2_u32(f->data), P2_ACK_APPLIED, 0);
-#endif
-        return;
-    }
     if (f->length != 10 || f->data[4] < 1 || f->data[4] > 9 || f->data[5] > 1 || f->data[6] > 2)
         return;
     uint32_t id = p2_u32(f->data);

@@ -14,7 +14,7 @@ Step1/2의 wire 규격을 구현한다. 이 파일은 세 펌웨어/PC 사이의
 - RX_CANDIDATE: `<IIIIHB` candidate_id,optical_seq,start_sample_index,chip_period_q16(현재 구현: samples/**bit**, Q16.16),status,len16 +payload16+crc8. status bit0 header_valid,bit1 aligned,bit2 crc_ok,bit3 inverted optical polarity.
 - TX_REFERENCE `<IBB` optical_seq,rate,len16 +payload16. TX_DONE `<I` optical_seq.
 - RX_STATUS(0x13, source 2만, 44 B; ACK 관련 필드는 항상 0) 수신기 상태·오류 코드·카운터 보고, 1 s 또는 코드 변경 100 ms 이내. 레이아웃과 코드 표는 [WEB_CONTROL.md](WEB_CONTROL.md).
-- REAR_STATE(0x14, source 2, 16 B) 뒷차 브레이크 상태(100 ms 이동 중 / 1 s). CONTROL opcode 11 SET_BRAKE: payload `<IBBBBH`의 마지막 u16 = 브레이크 0~1000(0.1 %, 1000 = 90°), epoch 불변, #3이 즉시 ACK APPLIED. 레이아웃은 [WEB_CONTROL.md](WEB_CONTROL.md).
+- REAR_STATE(0x14, source 2, 16 B) 뒷차 브레이크 상태(100 ms 이동 중 / 1 s). 브레이크는 앞차 감속에 따라 #2가 자동으로 표현하며 CONTROL opcode 11은 제거됐다. 레이아웃은 [WEB_CONTROL.md](WEB_CONTROL.md).
 - CREDIT payload `<BBHI`: stream_type,reserved,credit_frames,last_accepted_seq. credit는 교환마다 새 절대 잔여 허용량(중복 합산 금지), WAVE 응답에는 transport_seq를 사용한다.
 - default: DMA,Low,AMC off until system ready; ADC64k, PC500k, SPI562.5k, UART1M. #3 button toggles through same coordinator. no HAL/LL/Arduino core.
 - Runtime reports/빌드산출물/테스트 fixture는 GitHub에 추적하지 않는다. 실행 소스·빌드/설치도구·사용문서만 추적한다.

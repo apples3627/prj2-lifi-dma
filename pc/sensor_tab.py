@@ -18,7 +18,7 @@ class SensorTab(QtWidgets.QWidget):
         self.message = QtWidgets.QLabel("메시지 수신 대기")
         self.message.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
         self.message.setStyleSheet("font-size: 38px; font-weight: bold")
-        self.message_info = QtWidgets.QLabel("슬라이더로 속도 조절 · B1으로 정지")
+        self.message_info = QtWidgets.QLabel("슬라이더로 속도 조절")
         self.message_info.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
         message_box.addWidget(self.message)
         message_box.addWidget(self.message_info)
@@ -29,7 +29,7 @@ class SensorTab(QtWidgets.QWidget):
                 ("slider", "#1 슬라이드 가변저항"),
                 ("flame", "#2 BPW34 수광부 · MCP6022 TIA"),
                 ("emitter", "#1 광원 · D12 / PA6"),
-                ("rear", "#2 뒷차 브레이크 (스텝모터)"),
+                ("rear", "#2 뒷차 브레이크 (스텝모터, 자동)"),
             )
         ):
             card = QtWidgets.QGroupBox(title)
@@ -88,7 +88,6 @@ class SensorTab(QtWidgets.QWidget):
             percent, raw, stop, _, seen = speed
             self.values["slider"].setText(
                 f"속도 {percent}% · 슬라이더 ADC {raw} / 4095\n"
-                + ("B1 정지 유지\n" if stop else "")
                 + f"광 복조 CRC OK · {self.age_label(now, seen)}"
             )
         if state.payload and state.payload["status"] & 16:
@@ -129,20 +128,20 @@ class SensorTab(QtWidgets.QWidget):
 
             front, rear = rs["front_speed_x10"], rs["rear_speed_x10"]
             kmh = "-" if rear is None else f"{rear * 0.12:.1f} km/h"
-            if rs["moving"]:
+            if rs["releasing"]:
+                motion = "해제 중"
+            elif rs["moving"]:
                 motion = "모터 움직임"
             elif rs["brake_angle_x10"]:
-                motion = "브레이크 유지 (정지)"
+                motion = "브레이크 유지"
             else:
                 motion = "브레이크 해제"
             extra = [motion]
-            if rs["button_held"]:
-                extra.append("B1 누름")
             if rs["front_stop"]:
                 extra.append("앞차 정지")
             if not rs["link_ok"]:
                 extra.append("광 링크 끊김")
-            source = {0: "없음", 1: "B1", 2: "명령"}.get(rs["source"], str(rs["source"]))
+            source = {0: "없음", 3: "앞차 감속", 4: "앞차 정지"}.get(rs["source"], str(rs["source"]))
             self.values["rear"].setText(
                 f"앞차 속도 {pct(front)} · 뒷차 속도 {pct(rear)} ({kmh})\n"
                 f"브레이크 {rs['brake_angle_x10'] / 10:.1f}° / 목표 "

@@ -32,9 +32,9 @@ enum {
     P2_DIAGNOSTIC = 6,
     P2_GET_STATUS = 7,
     P2_START = 8,
-    P2_STOP = 9,
-    /* 10 is #3 -> PC (button: start/cancel experiment). */
-    P2_SET_BRAKE = 11 /* target_epoch field = brake 0..1000 (0.1 %), no epoch change */
+    P2_STOP = 9
+    /* 10 is #3 -> PC (button: start/cancel experiment). 11 (SET_BRAKE) was
+     * removed: the brake now follows the front car's deceleration. */
 };
 enum { P2_ACK_PENDING = 0, P2_ACK_APPLIED = 1, P2_ACK_FAILED = 2 };
 enum { P2_F_DMA = 1, P2_F_DIAG = 2, P2_F_INVALID = 4 };

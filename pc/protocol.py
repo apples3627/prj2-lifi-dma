@@ -30,7 +30,6 @@ CALIBRATE = 4
 SET_TEST = 5
 DIAGNOSTIC = 6
 GET_STATUS = 7
-SET_BRAKE = 11
 START = 8
 STOP = 9
 ACK_PENDING = 0
@@ -292,7 +291,11 @@ def parse_rx_status(data: bytes) -> dict:
 
 
 def parse_rear_state(data: bytes) -> dict:
-    """REAR_STATE (0x14) payload from #2, 16 bytes little-endian."""
+    """REAR_STATE (0x14) payload from #2, 16 bytes little-endian.
+
+    The brake is automatic: source 0 none, 3 front deceleration, 4 front STOP.
+    flags bit3 = releasing (motor moving back toward 0 deg). rear speed = front speed.
+    """
     if len(data) != 16:
         raise ValueError("REAR_STATE payload length invalid")
     rid, front, angle, target, rear, flags, src, seq = struct.unpack("<IHHHHBBH", data)
@@ -306,7 +309,7 @@ def parse_rear_state(data: bytes) -> dict:
         link_ok=bool(flags & 1),
         moving=bool(flags & 2),
         front_stop=bool(flags & 4),
-        button_held=bool(flags & 8),
+        releasing=bool(flags & 8),
         source=src,
         forward_seq=seq,
     )

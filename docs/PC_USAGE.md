@@ -28,7 +28,7 @@ python -m pc.dashboard --port /dev/cu.usbmodemXXXX --baud 500000 --no-auto
 
 #### 뒷차 브레이크 (스텝모터)
 
-광 링크는 #1 → #2 단방향이다(역방향 ACK 링크는 제거됨). #2에는 스텝모터 브레이크(SBD-KH56KM2-901, 드라이버 내장 모듈, STP/DIR/EN = D7/D6/D5, [WIRING.md](WIRING.md) 6.4)가 있다. #2의 B1을 300 ms보다 길게 누르면 브레이크가 조여지고(90°까지 약 2.5초) 놓은 자리에 머물며, 짧게 누르면 풀린다. 뒷차 속도 = 앞차 속도 × (1 − 각도/90°)이다. 센서 탭의 "#2 뒷차 브레이크 (스텝모터)" 카드에 앞차 속도, 브레이크 각도/목표, 뒷차 속도(%와 km/h), 움직임·B1 상태, 출처가 표시된다(REAR_STATE 0x14). 웹 페이지의 SET_BRAKE 명령으로도 조절할 수 있다([WEB_CONTROL.md](WEB_CONTROL.md)). 브레이크는 전원을 켤 때 기계적으로 풀린 위치여야 한다(홈 센서 없음). **주의:** #2의 D12(PA6)는 64 kHz 진단 펄스 출력이므로 아무 부하도 연결하지 않는다. 빌드 옵션은 [WIRING.md](WIRING.md) 6.4의 `BRAKE_*` 환경 변수다(예: `BRAKE_PULSES_90=400 sh scripts/flash_stm32.sh 2`). 업로드는 #1 `sh scripts/flash_stm32.sh 1`, #2 `sh scripts/flash_stm32.sh 2`, #3 `sh scripts/flash_stm32.sh 3`이다.
+광 링크는 #1 → #2 단방향이다(역방향 ACK 링크는 제거됨). #2에는 스텝모터 브레이크(SBD-KH56KM2-901, 드라이버 내장 모듈, STP/DIR/EN = D7/D6/D5, [WIRING.md](WIRING.md) 6.4)가 있다. 뒷차 브레이크는 조작하지 않고 자동이다. 앞차 속도가 광으로 떨어지면 모터가 돌고(감속이 빠를수록 더 돌아 최대 90°), 마지막 감속 0.7초 뒤 또는 앞차가 다시 빨라지면 풀린다. 앞차 정지면 90°를 유지한다. 뒷차 속도 = 앞차 속도다. 센서 탭의 "#2 뒷차 브레이크 (스텝모터, 자동)" 카드에 앞차 속도, 브레이크 각도/목표, 뒷차 속도(%와 km/h), 움직임·해제 중 상태, 출처(앞차 감속/앞차 정지)가 표시된다(REAR_STATE 0x14). 브레이크는 전원을 켤 때 기계적으로 풀린 위치여야 한다(홈 센서 없음). **주의:** #2의 D12(PA6)는 64 kHz 진단 펄스 출력이므로 아무 부하도 연결하지 않는다. 빌드 옵션은 [WIRING.md](WIRING.md) 6.4의 `BRAKE_*` 환경 변수다(예: `BRAKE_PULSES_90=400 sh scripts/flash_stm32.sh 2`). 업로드는 #1 `sh scripts/flash_stm32.sh 1`, #2 `sh scripts/flash_stm32.sh 2`, #3 `sh scripts/flash_stm32.sh 3`이다.
 
 #### 웹 시뮬레이터(Little Highway)
 

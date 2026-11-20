@@ -117,7 +117,9 @@ class LinkTab(QtWidgets.QWidget):
             rear = rs["rear_speed_x10"]
             rear_text = "-" if rear is None else f"{rear / 10:.1f}%"
             self.brake.setText(
-                f"뒷차 브레이크 {rs['brake_angle_x10'] / 10:.1f}° · 뒷차 속도 {rear_text}"
+                f"뒷차 브레이크 {rs['brake_angle_x10'] / 10:.1f}°"
+                + (" (해제 중)" if rs["releasing"] else "")
+                + f" · 뒷차 속도 {rear_text}"
             )
         self._fill(
             self.events,

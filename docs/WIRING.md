@@ -68,7 +68,6 @@ Nucleo PB6은 GPIO CS이며 SPI hardware NSS PA4와 다르다. Uno D10은 반드
 | 브레이크 모듈 STP / DIR / EN (COM은 +5 V) | D7 / PA8, D6 / PB10, D5 / PB4 (모두 5 V 허용, 6.4절) |
 | UART TX → #3 | D8 / PA9 → #3 D2 (PA10) |
 | UART RX ← #3 | D2 / PA10 ← #3 D8 (PA9) |
-| 브레이크 버튼 (길게 = 조임, 짧게 = 해제) | 보드 B1 (PC13) |
 | (선택) 지터 진단 점퍼 | D12 / PA6 → PB7 (CN7-21) — D12는 64 kHz 진단 펄스, 레이저·부하 연결 금지 |
 
 #3:
@@ -145,7 +144,7 @@ Nucleo PB6은 GPIO CS이며 SPI hardware NSS PA4와 다르다. Uno D10은 반드
 
 ### 6.4 뒷차 브레이크 스텝모터 (#2)
 
-뒷차(#2)에는 스텝모터가 브레이크 역할을 한다. 구동 모듈은 **드라이버 내장형 SBD-KH56KM2-901**(모터 KH56KM2-901: 2상 하이브리드, 1.8°/step, 상당 3 A 유니폴라, Nidec 데이터시트)이며 입력은 **COM, DIR, STP, EN**이다. 펌웨어는 위상 패턴이 아니라 STP 펄스(와 DIR 레벨)만 출력한다.
+뒷차(#2)에는 스텝모터가 뒷차의 제동을 **자동으로 표현**한다(사람이 조작하지 않는다). 광으로 받은 앞차 속도가 떨어지면 모터가 돌고, 감속이 빠를수록 더 많이 돈다(0~90°). 구동 모듈은 **드라이버 내장형 SBD-KH56KM2-901**(모터 KH56KM2-901: 2상 하이브리드, 1.8°/step, 상당 3 A 유니폴라, Nidec 데이터시트)이며 입력은 **COM, DIR, STP, EN**이다. 펌웨어는 위상 패턴이 아니라 STP 펄스(와 DIR 레벨)만 출력한다.
 
 ```
  Nucleo #2                    브레이크 모듈 (옵토 입력)            모터
@@ -169,11 +168,12 @@ sh scripts/flash_stm32.sh 2
 BRAKE_PULSES_90=400 sh scripts/flash_stm32.sh 2
 BRAKE_DIR_INVERT=1 sh scripts/flash_stm32.sh 2   # 반대로 돌 때
 BRAKE_COM_GND=1 sh scripts/flash_stm32.sh 2      # COM을 GND에 연결할 때
+BRAKE_FULL_DECEL=50 sh scripts/flash_stm32.sh 2  # 더 민감하게(기본 100 %/s)
 ```
 
-  `BRAKE_EN_FREE=1`은 브레이크가 완전히 풀렸을 때 EN을 활성화한다(EN 활성 = 모터 꺼짐인 드라이버에서 축을 자유롭게 함). 기본은 EN을 활성화하지 않는다.
+  `BRAKE_FULL_DECEL`(기본 100 %/s)은 90°에 해당하는 감속량이다. 50이면 50 %/s의 감속으로도 90°가 된다. `BRAKE_EN_FREE=1`은 브레이크가 완전히 풀렸을 때 EN을 활성화한다(EN 활성 = 모터 꺼짐인 드라이버에서 축을 자유롭게 함). 기본은 EN을 활성화하지 않는다.
 
-#2에서 사용하는 핀: A0/PA0(BPW34 TIA), D12/PA6(64 kHz 진단 펄스, 부하 연결 금지), PB7(선택 지터 점퍼 입력), D8/PA9 + D2/PA10(#3 UART), D7/PA8(STP), D6/PB10(DIR), D5/PB4(EN), B1/PC13, LD2/PA5(= D13, 보드 LED), PA2/PA3(ST-LINK VCP = D1/D0), PA13/PA14(SWD).
+#2에서 사용하는 핀: A0/PA0(BPW34 TIA), D12/PA6(64 kHz 진단 펄스, 부하 연결 금지), PB7(선택 지터 점퍼 입력), D8/PA9 + D2/PA10(#3 UART), D7/PA8(STP), D6/PB10(DIR), D5/PB4(EN), LD2/PA5(= D13, 보드 LED), PA2/PA3(ST-LINK VCP = D1/D0), PA13/PA14(SWD).
 
 #2에서 아직 비어 있는 핀: D3, D4, D9, D10, D11, D14, D15, A1~A5.
 

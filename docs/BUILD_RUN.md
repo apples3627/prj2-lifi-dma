@@ -89,6 +89,7 @@ sh scripts/flash_stm32.sh 2
 BRAKE_PULSES_90=400 sh scripts/flash_stm32.sh 2   # 90° 행정의 펄스 수(기본 50 = full step 1.8°/펄스; 1/2, 1/4, 1/8 마이크로스텝이면 100, 200, 400)
 BRAKE_DIR_INVERT=1 sh scripts/flash_stm32.sh 2    # 브레이크가 반대로 돌 때
 BRAKE_COM_GND=1 sh scripts/flash_stm32.sh 2       # 모듈 COM을 GND에 연결할 때(push-pull, active high 3.3 V)
+BRAKE_FULL_DECEL=50 sh scripts/flash_stm32.sh 2   # 90°에 해당하는 감속(%/s, 기본 100; 작을수록 민감)
 ```
 
 `BRAKE_EN_FREE=1`은 브레이크가 완전히 풀렸을 때 EN을 활성화한다(기본은 EN 비활성 = 드라이버 상시 활성).
