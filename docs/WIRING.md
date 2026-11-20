@@ -60,7 +60,7 @@ Nucleo PB6은 GPIO CS이며 SPI hardware NSS PA4와 다르다. Uno D10은 반드
 | #1 | Encoder SW | PB10 / CN10-25 |
 | #1 | 레이저 driver(2N7000) gate 입력 — 아래 6절 | PA6 / CN10-13 / D12 |
 | #1 | 상태 RGB R/G/B | PB8 / CN10-3, PB9 / CN10-5, PB7 / CN7-21; 각 전류제한저항 |
-| #2 | BPW34 수광부 출력(MCP6022 OUT B) — 아래 6절 | PA0 / CN7-28 / A0 |
+| #2 | BPW34 수광부 출력(MCP6022 1번 핀, U1A OUT) — 아래 6절 | PA0 / CN7-28 / A0 |
 | #2 | 진단 출력→입력 점퍼 | PA6 / CN10-13 → PB7 / CN7-21 |
 | #3 | Photoresistor AO 또는3.3V 분압 중점 | PA0 / CN7-28 / A0 |
 | #3 | 모드 전환 | 보드 B1 USER 버튼 / PC13 |
@@ -84,28 +84,38 @@ Nucleo PB6은 GPIO CS이며 SPI hardware NSS PA4와 다르다. Uno D10은 반드
 - 2N7000의 Vgs(th)는 최대 3V라 3.3V gate 구동은 여유가 작다. ON 상태에서 Drain–Source 전압이 0.3V 이하인지 측정한다. 더 크면 레이저 전류가 부족하므로 logic-level MOSFET로 바꾼다.
 - 2~8 kchip/s에서 2N7000의 스위칭 시간(수십 ns)은 영향이 없다. 레이저 모듈 전원은 Nucleo 5V 핀에서 가져오고 GND를 공통으로 한다.
 
-### 6.2 #2 BPW34 수광부 (MCP6022 2단)
+### 6.2 #2 BPW34 수광부 (MCP6022 TIA)
 
 ```
- 3V3 ─ 100kΩ ─┬─ VREF (≈0.30V) ─ 1µF ─ GND
-              └─ 10kΩ ─ GND
+ BPW34 Cathode ─┬─ U1A −IN (2)
+                └─ Rf 4.7kΩ ∥ Cf 1nF ─┬─ U1A OUT (1) ─ PA0 / A0 (CN7-28)
+ BPW34 Anode ─ GND
+ U1A +IN (3) ─ GND
 
- U1A (TIA)                            U1B (×2 증폭, VREF 기준)
- BPW34 Cathode ─┬─ U1A −IN (2)        U1A OUT (1) ─ U1B +IN (5)
- BPW34 Anode ─ GND                     VREF ─ 10kΩ ─┬─ U1B −IN (6)
- VREF ─ U1A +IN (3)                                  ├─ 10kΩ ∥ 1nF ─ U1B OUT (7)
- U1A −IN (2) ─ 4.7kΩ ∥ 1nF ─ U1A OUT (1)
-                                       U1B OUT (7) ─ 100Ω ─┬─ PA0 / A0
- MCP6022 VDD (8) = 3V3, VSS (4) = GND,                     └─ 10nF ─ GND
- 핀 8 옆에 100nF + 1µF 디커플링
+ 미사용 U1B: +IN (5) ─ GND, −IN (6) ─ OUT (7) 서로 연결(follower)
+ MCP6022 VDD (8) = 3V3, VSS (4) = GND,
+ 핀 8–4 사이에 100nF + 1µF 디커플링(칩 가까이)
 ```
 
-- 출력: `V(PA0) = VREF + 2 × Iph × 4.7kΩ`. 어두울 때 약0.3V(ADC ≈ 370), 빛이 들어오면 위로 올라간다. VREF를0V보다 약간 높게 둬 rail-to-rail 출력의 바닥 부근 비선형 영역을 피한다.
-- BPW34는 VREF만큼(≈0.3V) 역바이어스된 광전류 모드다. **Cathode(패키지 표시 쪽) → U1A −IN, Anode → GND** 방향을 지킨다. 반대로 꽂으면 출력이 VREF에 붙어 움직이지 않는다.
-- 대역: TIA 4.7kΩ∥1nF ≈ 34kHz, 2단 10kΩ∥1nF ≈ 16kHz. 8 kchip/s(High)를 통과시키고 64 kS/s ADC의 aliasing을 줄인다. 100Ω+10nF는 ADC 샘플링 커패시터용 저장 커패시터다.
-- 레이저 ON 레벨이 1.5~2.8V(ADC 1900~3500)가 되도록 조정한다.
-  - 4095 부근에서 포화: 4.7kΩ → 1kΩ, 또는 U1B의 10kΩ 피드백을 0Ω로 바꿔 ×1로 만든다. 레이저를 수광 면 중앙에서 약간 비껴 맞춰도 된다.
-  - ON/OFF 차이가 100 count 미만: 4.7kΩ → 22kΩ(Cf 220pF) 또는 47kΩ(Cf 100pF). Rf×Cf가 약 5µs 이하가 되게 유지한다.
+| MCP6022 핀 | 이름 | 연결 |
+|------------|------|------|
+| 1 | U1A OUT | Rf∥Cf 한쪽 + PA0(A0, CN7-28) |
+| 2 | U1A −IN | Rf∥Cf 다른 쪽 + BPW34 cathode |
+| 3 | U1A +IN | GND |
+| 4 | VSS | GND |
+| 5 | U1B +IN | GND |
+| 6 | U1B −IN | 7번 핀과 연결 |
+| 7 | U1B OUT | 6번 핀과 연결(미사용 연산증폭기를 GND 기준 follower로 처리) |
+| 8 | VDD | 3.3V(Nucleo 3V3) |
+| - | BPW34 anode | GND |
+
+- 출력: `V(PA0) = Iph × Rf`. 어두울 때 약 0V(ADC ≈ 0~30), 빛이 들어오면 위로 올라간다. BPW34는 바이어스가 0인 광기전(photovoltaic) 모드로 동작하며, 정전용량은 약 70pF이라 2~8 kchip/s에는 충분하다.
+- 방향: **Cathode(점이 있는 쪽, 짧은 다리) → 2번 핀(−IN), Anode → GND**다. 꽂기 전에 데이터시트나 멀티미터 다이오드 테스트로 확인한다. 기능 시험은 빛을 비췄을 때 PA0 전압이 올라가야 하며, 빛을 비춰도 PA0가 0V 부근에 붙어 있으면 다이오드가 반대이므로 뒤집는다.
+- Rf 시작값은 4.7kΩ이다. 레이저 ON 레벨이 1.5~2.8V(ADC 1900~3500)가 되도록 조정한다.
+  - 4095 부근에서 포화: 4.7kΩ → 1kΩ으로 낮춘다. 레이저를 수광 면 중앙에서 약간 비껴 맞춰도 된다.
+  - ON/OFF 차이가 100 count 미만: 4.7kΩ → 22kΩ(Cf 220pF) 또는 47kΩ(Cf 100pF).
+- Cf = 1nF을 Rf와 병렬로(1–2번 핀 사이) 넣는 것을 강하게 권장한다. 없으면 입력의 포토다이오드(약 70pF)와 MCP6022(GBW 10MHz) 때문에 TIA의 위상 여유가 작아 ringing이나 발진이 생길 수 있다. 안정성 최소값은 약 22pF이고, 1nF이면 4.7kΩ에서 약 34kHz 대역이 되어 64 kS/s ADC의 anti-aliasing도 겸한다. Rf를 바꿀 때는 Rf×Cf가 약 5µs 이하가 되게 유지한다(22kΩ→220pF, 47kΩ→100pF).
+- 어두울 때 레벨이 0V 레일에 붙으므로 #3의 OOK SNR 추정은 4 count 미만 표본을 clipping으로 보아 SNR이 N/A로 나올 때가 많다. BER/CRC/복조에는 영향이 없다(firmware slicer는 Manchester 이동 평균을 쓰므로 offset이 필요 없다). SNR이 필요하면 +IN(3번 핀)에 offset을 준다. 예: 3.3V에서 100kΩ/10kΩ 분압으로 약 0.3V를 만들고 1µF를 붙인다.
 - 주변광: BPW34는 넓은 파장에 반응하므로 수광부에 짧은 검은 튜브/후드를 씌운다. 남는 DC와 형광등·LED 조명의 100/120Hz 깜박임은 firmware slicer가 제거한다(STM32_IMPLEMENTATION 참조).
 - MCP6022는 3.3V 단일 전원에서 rail-to-rail 입출력이므로 출력이 PA0의 0~3.3V 범위를 넘지 않는다. 5V로 구동하지 않는다.
 
@@ -115,7 +125,7 @@ Nucleo PB6은 GPIO CS이며 SPI hardware NSS PA4와 다르다. Uno D10은 반드
 2. 전원을 끄고 위 UART/SPI/센서 배선을 확인한다. 특히5V→3.3V 변환과 GND를 확인한다.
 3. #3↔Uno만 먼저 연결해 PC에 gateway/analyzer 상태가 도착하는지 확인한다.
 4. #1/#2를 연결해 네 source의 HELLO가 나타나는지 확인한다.
-5. BPW34 출력(PA0)의 dark ≈0.3V, 레이저 ON 레벨과 포화 여부를 확인한 후 2N7000 driver를 PA6에 연결한다.
+5. BPW34 출력(PA0)의 dark ≈0V, 레이저 ON 레벨과 포화 여부를 확인한 후 2N7000 driver를 PA6에 연결한다.
 6. Low 속도에서 payload/CRC/BER를 확인하고 Mid/High로 올린다. auto compare는 이 기본 확인 후 실행한다.
 
 상세 부품·DMA 배정과 공식 문서 링크는 `STEP1_HARDWARE_PROTOCOL.md`를 참고한다. 프로그램 명령은 `BUILD_RUN.md`, 각 구현의 제한은 STM32/Uno/PC 문서에 적는다.

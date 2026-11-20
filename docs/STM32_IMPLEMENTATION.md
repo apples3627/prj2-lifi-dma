@@ -39,7 +39,7 @@ Flash2WS, HCLK72MHz, APB1=36MHz/APB2=72MHz, ADC12MHz. HSE/PLL/ADC calibration은
 
 BPW34 TIA 출력에 맞춘 slicer(`p2_demod_samples`):
 
-- **Manchester 평균 임계값**: Manchester bit는 ON chip 하나와 OFF chip 하나로 이루어지므로, 최근 4 chip 평균이 eye의 중간값이 된다. 주변광 DC, VREF, TIA offset이 바뀌어도 임계값이 따라간다. 이전 구현은 256표본 block의 (min+max)/2를 사용해 잡음 peak 하나에 임계값이 흔들렸다.
+- **Manchester 평균 임계값**: Manchester bit는 ON chip 하나와 OFF chip 하나로 이루어지므로, 최근 4 chip 평균이 eye의 중간값이 된다. 주변광 DC, TIA offset이 바뀌어도 임계값이 따라간다. 이전 구현은 256표본 block의 (min+max)/2를 사용해 잡음 peak 하나에 임계값이 흔들렸다.
 - **중앙 정렬 boxcar**: 판정 값은 chip의 1/4 길이(8/4/2표본) 이동평균이며, 평균 창의 정중앙 표본에 맞춰 비교한다. 잡음이 √L배 줄고, 조명 깜박임 같은 선형 drift는 평균과 판정 값에 똑같이 들어가 상쇄된다. 대가로 판정이 2 chip 늦어지며 시작 표본 추정에서 보정한다.
 - **contrast gate**: 현재·직전 block의 ADC 변화폭이 40 count 미만이면 광 신호가 없다고 보고 slicer를 0으로 고정한다.
 - **중앙 위상 선택**: 같은 frame을 복조한 위상들은 한 chip 시간 안에 모두 끝난다. 이 중 CRC를 통과한 위상들의 가운데 위상을 보고한다(통과 위상이 없으면 전체의 가운데). 이전 구현은 가장 먼저 끝난, 즉 chip 경계에 가장 가까운 위상을 보고했다. `start_sample_index`는 통과 위상 범위의 중앙에서 계산해 #3 OOK SNR 정렬 오차가 약 ±2표본이다.
