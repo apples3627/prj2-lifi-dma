@@ -65,7 +65,7 @@ Nucleo PB6은 GPIO CS이며 SPI hardware NSS PA4와 다르다. Uno D10은 반드
 | 부품 | 핀 |
 |---|---|
 | BPW34 + MCP6022 TIA 출력 (정방향 수신) | A0 / PA0 (CN7-28) |
-| 스텝모터 드라이버 IN1 / IN2 / IN3 / IN4 | D4 / PB5, D5 / PB4, D6 / PB10, D7 / PA8 (6.4절) |
+| 브레이크 모듈 STP / DIR / EN (COM은 +5 V) | D7 / PA8, D6 / PB10, D5 / PB4 (모두 5 V 허용, 6.4절) |
 | UART TX → #3 | D8 / PA9 → #3 D2 (PA10) |
 | UART RX ← #3 | D2 / PA10 ← #3 D8 (PA9) |
 | 브레이크 버튼 (길게 = 조임, 짧게 = 해제) | 보드 B1 (PC13) |
@@ -145,30 +145,37 @@ Nucleo PB6은 GPIO CS이며 SPI hardware NSS PA4와 다르다. Uno D10은 반드
 
 ### 6.4 뒷차 브레이크 스텝모터 (#2)
 
-뒷차(#2)에는 스텝모터가 브레이크 역할을 한다. 모터는 SBD-KH56KM2-901(2상 하이브리드 스텝모터, 1.8°/step)이며 외부 전원으로 구동하고, IN1~IN4 논리 입력을 가진 드라이버 보드(L298N 계열)를 거친다. 펌웨어는 half-step 시퀀스(0.9°/half-step)로 구동한다.
+뒷차(#2)에는 스텝모터가 브레이크 역할을 한다. 구동 모듈은 **드라이버 내장형 SBD-KH56KM2-901**(모터 KH56KM2-901: 2상 하이브리드, 1.8°/step, 상당 3 A 유니폴라, Nidec 데이터시트)이며 입력은 **COM, DIR, STP, EN**이다. 펌웨어는 위상 패턴이 아니라 STP 펄스(와 DIR 레벨)만 출력한다.
 
 ```
- Nucleo #2                 드라이버 보드                     모터
- D4 / PB5  ───────────────  IN1  ─┐
- D5 / PB4  ───────────────  IN2   ├─ OUT1/OUT2 ── 코일 A / A'
- D6 / PB10 ───────────────  IN3   ├─ OUT3/OUT4 ── 코일 B / B'
- D7 / PA8  ───────────────  IN4  ─┘
- GND       ───────────────  논리 GND ─┬─ 외부 전원 (−)
-                                       │
-                            모터 전원 ─┴─ 외부 전원 (+)   (Nucleo 5V에서 가져오지 않는다)
+ Nucleo #2                    브레이크 모듈 (옵토 입력)            모터
+ 5V 핀 (또는 모듈 논리 전원) ─ COM
+ D7 / PA8  ─────────────────  STP     (open-drain, 0 = 활성)
+ D6 / PB10 ─────────────────  DIR     (open-drain, 0 = 활성)
+ D5 / PB4  ─────────────────  EN      (open-drain, 기본은 항상 비활성)
+                              모터 전원 입력 ─── 외부 전원 (+/−)   (Nucleo 5V와 묶지 않는다)
 ```
 
-- 드라이버의 논리 GND는 Nucleo GND와 반드시 공통으로 묶는다. 모터 전원은 외부 전원에서 드라이버로만 공급하고 **Nucleo 5V 핀에서는 절대 가져오지 않는다**.
-- KH56KM2-901의 리드선 색(코일 A/A'/B/B' 구분), 정격 전압·전류는 **데이터시트로 확인**한다. 드라이버 보드가 그 전류를 감당해야 하며, 코일 쌍을 잘못 묶으면 모터가 떨기만 한다.
-- IN1~IN4 순서를 바꾸면 회전 방향이 뒤집힌다. 반대로 움직이면 코일 한 쌍(예: A와 A')의 선을 맞바꾼다.
-- PB4는 JTAG를 끄고 SWD만 쓰므로 GPIO로 사용할 수 있다. 부팅 시 네 핀은 모두 LOW(코일 꺼짐)다.
-- 브레이크가 걸려 있는 동안 코일은 켜 둔 채(holding torque) 유지하고, 완전히 풀리면 코일을 끈다.
+- 기본 배선은 **COM → +5 V**다. STM32 핀은 open-drain이며 입력을 LOW로 당기면 활성(옵토 LED 켜짐)이다. 세 핀 모두 5 V 허용 핀이다.
+- 모터 전원은 외부 전원에서 모듈로만 공급한다. COM을 Nucleo 5V에서 가져올 때 모듈 논리 쪽 GND는 필요 없지만, 외부 전원을 Nucleo 5V에 묶으면 안 된다.
+- 모듈 매뉴얼에서 COM을 **GND**에 연결하라고 하면(common cathode) `BRAKE_COM_GND=1 sh scripts/flash_stm32.sh 2`로 빌드/업로드한다. 핀이 push-pull, active high(3.3 V)가 되므로 모듈 입력이 3.3 V를 받는지 확인한다.
+- 타이밍: STP 펄스 20 µs, 방향이 바뀔 때 첫 펄스 20 µs 전에 DIR을 설정한다. 기본은 EN을 활성화하지 않는다(드라이버 상시 활성, holding torque).
 - 위치 센서(홈 센서)가 없다. **전원을 켤 때 브레이크가 기계적으로 풀린 위치(0°)여야 한다.**
-- 브레이크 행정은 0~90°(= 100 half-step)다.
+- 브레이크 행정은 90°이며 `BRAKE_PULSES_90`(기본 50) 펄스다. 50 = full step(1.8°/펄스). 모듈의 마이크로스텝 스위치를 1/2, 1/4, 1/8로 두었다면 100, 200, 400을 쓴다. 해상도는 90° / `BRAKE_PULSES_90`이다.
+- 빌드 옵션(환경 변수, 바꾸면 강제로 다시 빌드):
 
-#2에서 사용하는 핀: A0/PA0(BPW34 TIA), D12/PA6(64 kHz 진단 펄스, 부하 연결 금지), PB7(선택 지터 점퍼 입력), D8/PA9 + D2/PA10(#3 UART), D4/PB5, D5/PB4, D6/PB10, D7/PA8(스텝모터 IN1~IN4), B1/PC13, LD2/PA5(= D13, 보드 LED), PA2/PA3(ST-LINK VCP = D1/D0), PA13/PA14(SWD).
+```
+sh scripts/flash_stm32.sh 2
+BRAKE_PULSES_90=400 sh scripts/flash_stm32.sh 2
+BRAKE_DIR_INVERT=1 sh scripts/flash_stm32.sh 2   # 반대로 돌 때
+BRAKE_COM_GND=1 sh scripts/flash_stm32.sh 2      # COM을 GND에 연결할 때
+```
 
-#2에서 아직 비어 있는 핀: D3/PB3, D9/PC7, D10/PB6, D11/PA7, D14/PB9, D15/PB8, A1/PA1, A2/PA4, A3/PB0, A4/PC1, A5/PC0.
+  `BRAKE_EN_FREE=1`은 브레이크가 완전히 풀렸을 때 EN을 활성화한다(EN 활성 = 모터 꺼짐인 드라이버에서 축을 자유롭게 함). 기본은 EN을 활성화하지 않는다.
+
+#2에서 사용하는 핀: A0/PA0(BPW34 TIA), D12/PA6(64 kHz 진단 펄스, 부하 연결 금지), PB7(선택 지터 점퍼 입력), D8/PA9 + D2/PA10(#3 UART), D7/PA8(STP), D6/PB10(DIR), D5/PB4(EN), B1/PC13, LD2/PA5(= D13, 보드 LED), PA2/PA3(ST-LINK VCP = D1/D0), PA13/PA14(SWD).
+
+#2에서 아직 비어 있는 핀: D3, D4, D9, D10, D11, D14, D15, A1~A5.
 
 ## 7. 최초 전원 인가 순서
 

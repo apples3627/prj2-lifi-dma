@@ -360,20 +360,39 @@ static void rx_report_poll(void) {
     }
 }
 
-/* ---- Rear-car brake: stepper on D4..D7 through an IN1..IN4 driver ----
- * SBD-KH56KM2-901: 2-phase hybrid stepper, 1.8 deg/step, external supply.
- * Half-step sequence (0.9 deg), brake travel 0..90 deg = 0..100 half-steps.
+/* ---- Rear-car brake: SBD-KH56KM2-901 with built-in driver ----
+ * The module takes STP (step pulse), DIR and EN on opto inputs with a COM
+ * terminal. Default wiring: COM -> +5 V, inputs pulled low by #2 through
+ * open-drain outputs on 5 V-tolerant pins (STP = D7/PA8, DIR = D6/PB10,
+ * EN = D5/PB4). Build with BRAKE_COM_GND=1 when COM goes to GND instead:
+ * the pins then drive push-pull, active high.
+ * Brake travel 0..90 deg = 0..BRAKE_PULSES_90 pulses (default 50 = 1.8 deg
+ * per pulse at full step; set it to match the driver's microstep switch).
  * The rear car's speed = received front speed x (1 - angle / 90 deg); the
- * front car is not affected. B1: hold (> 300 ms) to tighten step by step,
- * tap to release. The web/PC can set the brake with CONTROL opcode 11. */
-/* Commands move at 4 ms/half-step (90 deg in 0.4 s); holding B1 moves at
- * 25 ms/half-step (90 deg in 2.5 s) so the brake can be set finely. */
-enum { BRAKE_STEPS = 100u, BRAKE_STEP_US = 4000u, BRAKE_HOLD_STEP_US = 25000u, BRAKE_HOLD_MS = 300u };
+ * front car is not affected. B1: hold (> 300 ms) to tighten slowly, stays
+ * where released; tap to release. CONTROL opcode 11 sets it from the web.
+ * Commands take ~0.4 s for 90 deg, holding B1 ~2.5 s. EN is left inactive
+ * (driver enabled) unless BRAKE_EN_FREE=1, which asserts EN while the
+ * brake is fully released to let the shaft turn freely. */
+#ifndef BRAKE_PULSES_90
+#define BRAKE_PULSES_90 50
+#endif
+#ifndef BRAKE_DIR_INVERT
+#define BRAKE_DIR_INVERT 0
+#endif
+#ifndef BRAKE_COM_GND
+#define BRAKE_COM_GND 0
+#endif
+#ifndef BRAKE_EN_FREE
+#define BRAKE_EN_FREE 0
+#endif
+enum { BRAKE_STEPS = BRAKE_PULSES_90, BRAKE_HOLD_MS = 300u };
+enum { BRAKE_CMD_TRAVEL_MS = 400u, BRAKE_HOLD_TRAVEL_MS = 2500u };
 enum { BRAKE_SRC_NONE = 0, BRAKE_SRC_BUTTON = 1, BRAKE_SRC_COMMAND = 2 };
-static const uint8_t brake_phase[8] = {0x1, 0x5, 0x4, 0x6, 0x2, 0xa, 0x8, 0x9}; /* IN4..IN1 bits */
+enum { BRAKE_STP_PIN = 8, BRAKE_DIR_PIN = 10, BRAKE_EN_PIN = 4 }; /* PA8, PB10, PB4 */
 static int32_t brake_pos, brake_target;
 static uint32_t brake_step_at, brake_pressed_at, brake_button_changed, brake_report_at;
-static bool brake_button_raw, brake_button_stable, brake_holding;
+static bool brake_button_raw, brake_button_stable, brake_holding, brake_dir_up;
 static uint8_t brake_source;
 /* Last valid forward speed frame: speed in 0.1 % (0xFFFF = none). */
 static uint16_t forward_speed_x10 = 0xffffu;
@@ -381,12 +400,10 @@ static uint32_t forward_ok_at, forward_seq;
 static bool forward_stop, forward_seen, brake_report_due;
 static uint32_t rear_report_id;
 
-static void brake_outputs(uint8_t bits) {
-    /* IN1 = D4/PB5, IN2 = D5/PB4, IN3 = D6/PB10, IN4 = D7/PA8 */
-    GPIOB->BSRR = ((bits & 1u) ? (1u << 5) : (1u << (5 + 16))) |
-                  ((bits & 2u) ? (1u << 4) : (1u << (4 + 16))) |
-                  ((bits & 4u) ? (1u << 10) : (1u << (10 + 16)));
-    GPIOA->BSRR = (bits & 8u) ? (1u << 8) : (1u << (8 + 16));
+/* Drive one driver input "active" (opto LED on) or inactive. */
+static void brake_line(GPIO_TypeDef *port, unsigned pin, bool active) {
+    bool high = BRAKE_COM_GND ? active : !active;
+    port->BSRR = high ? (1u << pin) : (1u << (pin + 16));
 }
 static void brake_set_target(int32_t steps, uint8_t source) {
     if (steps < 0)
@@ -397,8 +414,7 @@ static void brake_set_target(int32_t steps, uint8_t source) {
     brake_source = source;
     brake_report_due = true;
 }
-/* Angle in 0.1 deg: half-step = 0.9 deg. */
-static uint16_t brake_angle_x10(int32_t steps) { return (uint16_t)(steps * 9); }
+static uint16_t brake_angle_x10(int32_t steps) { return (uint16_t)(steps * 900 / BRAKE_STEPS); }
 static uint16_t rear_speed_x10(void) {
     if (forward_speed_x10 == 0xffffu)
         return 0xffffu;
@@ -452,15 +468,23 @@ static void brake_poll(void) {
         brake_set_target(BRAKE_STEPS, BRAKE_SRC_BUTTON); /* tighten while held */
     }
     uint32_t now = DWT->CYCCNT;
-    uint32_t interval = (brake_holding ? BRAKE_HOLD_STEP_US : BRAKE_STEP_US) * 72u;
+    uint32_t travel_ms = brake_holding ? BRAKE_HOLD_TRAVEL_MS : BRAKE_CMD_TRAVEL_MS;
+    uint32_t interval = travel_ms * 72000u / BRAKE_STEPS;
     if (brake_pos != brake_target && now - brake_step_at >= interval) {
+        bool up = brake_target > brake_pos;
+        if (up != brake_dir_up) {
+            brake_dir_up = up;
+            brake_line(GPIOB, BRAKE_DIR_PIN, up != (BRAKE_DIR_INVERT != 0));
+            board_delay_us(20); /* DIR setup before the step edge */
+        }
+        brake_line(GPIOA, BRAKE_STP_PIN, true);
+        board_delay_us(20); /* opto inputs need a few us */
+        brake_line(GPIOA, BRAKE_STP_PIN, false);
         brake_step_at = now;
-        brake_pos += brake_target > brake_pos ? 1 : -1;
+        brake_pos += up ? 1 : -1;
         brake_report_due = true;
     }
-    /* Coils stay energised (holding torque) while the brake is applied and
-     * are switched off once fully released. */
-    brake_outputs(brake_pos ? brake_phase[(uint32_t)brake_pos & 7u] : 0u);
+    brake_line(GPIOB, BRAKE_EN_PIN, BRAKE_EN_FREE && brake_pos == 0 && brake_target == 0);
     rear_state_report();
 }
 static void demodulated(const uint8_t *body, uint32_t start, uint8_t spc, bool inverse, void *ctx) {
@@ -756,7 +780,7 @@ static void receive_command(p2_frame_t *f) {
         uart_send(0, &relay);
         ack(p2_u32(f->data), P2_ACK_APPLIED, 0);
 #elif NODE == 2
-        brake_set_target((int32_t)((value + 5u) / 10u), BRAKE_SRC_COMMAND);
+        brake_set_target((int32_t)((value * (uint32_t)BRAKE_STEPS + 500u) / 1000u), BRAKE_SRC_COMMAND);
         ack(p2_u32(f->data), P2_ACK_APPLIED, 0);
 #endif
         return;

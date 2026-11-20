@@ -147,8 +147,8 @@ BER = error_bits / compared_bits. node 3 fragment 0의 flags bit3이 켜져 있�
 | 8 | value u16 | 브레이크 0~1000 (0.1 %, 1000 = 90°) |
 
 - #3이 #2로 중계하고 즉시 ACK APPLIED(applied_epoch = 현재 epoch)를 돌려준다.
-- 1000을 넘는 값은 무시된다. 해상도는 1000 → 100 half-step이라 1 %가 약 0.9°다.
-- 웹 명령은 4 ms/half-step으로 움직인다. 해제는 value = 0.
+- 1000을 넘는 값은 무시된다. 실제 해상도는 90° / `BRAKE_PULSES_90`이다(기본 펄스 1개 = 1.8° = 2 %, 마이크로스텝을 쓰면 더 세밀).
+- 웹 명령은 90°를 약 0.4초에 움직인다. 해제는 value = 0.
 - `web/link-monitor.js`의 `encodeBrakeCommand({id, run, epoch, value})`가 COBS + 0x00까지 붙은 전체 프레임을 만든다. 예(run=0x1234, epoch=5, id=7, value=450): `03014001043412050207010101010101020a010102070101020b010105c201411d00`
 
 ## REAR_STATE (type 0x14, source 2, 16 B)

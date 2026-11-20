@@ -764,15 +764,23 @@ bool board_init(void) {
     if (NODE == 2)
         gpio_config(GPIOA, 6, 11);
 #if NODE == 2
-    /* Brake stepper driver inputs, all low (coils off) at boot:
-     * IN1 D4/PB5, IN2 D5/PB4, IN3 D6/PB10, IN4 D7/PA8. PB4 is free because
-     * AFIO keeps JTAG off (SWD only). */
-    GPIOB->BRR = (1u << 5) | (1u << 4) | (1u << 10);
+    /* Brake module inputs (built-in driver, opto inputs with COM):
+     * STP D7/PA8, DIR D6/PB10, EN D5/PB4 - all 5 V tolerant. COM to +5 V:
+     * open-drain, released (inactive) at boot. BRAKE_COM_GND=1: push-pull,
+     * low (inactive). PB4 is free because AFIO keeps JTAG off. */
+#if defined(BRAKE_COM_GND) && BRAKE_COM_GND
+    GPIOB->BRR = (1u << 4) | (1u << 10);
     GPIOA->BRR = 1u << 8;
-    gpio_config(GPIOB, 5, 2);
     gpio_config(GPIOB, 4, 2);
     gpio_config(GPIOB, 10, 2);
     gpio_config(GPIOA, 8, 2);
+#else
+    GPIOB->BSRR = (1u << 4) | (1u << 10);
+    GPIOA->BSRR = 1u << 8;
+    gpio_config(GPIOB, 4, 6); /* open-drain output, 2 MHz */
+    gpio_config(GPIOB, 10, 6);
+    gpio_config(GPIOA, 8, 6);
+#endif
 #endif
 #if NODE == 3
     RCC->APB1ENR |= RCC_APB1ENR_USART3EN;

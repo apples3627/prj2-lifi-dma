@@ -82,6 +82,17 @@ sh scripts/flash_stm32.sh 2 ACTUAL_STLINK_SERIAL
 
 #1 펌웨어는 슬라이드 가변저항 속도 빌드 하나뿐이다. `sh scripts/flash_stm32.sh 1`로 업로드한다(`TX_ON_INPUT=speed sh scripts/flash_stm32.sh 1`도 계속 허용되지만 다른 값은 오류다).
 
+#2 브레이크(드라이버 내장 모듈, [WIRING.md](WIRING.md) 6.4)는 환경 변수로 빌드 옵션을 준다. 값을 바꾸면 강제로 다시 빌드한다.
+
+```sh
+sh scripts/flash_stm32.sh 2
+BRAKE_PULSES_90=400 sh scripts/flash_stm32.sh 2   # 90° 행정의 펄스 수(기본 50 = full step 1.8°/펄스; 1/2, 1/4, 1/8 마이크로스텝이면 100, 200, 400)
+BRAKE_DIR_INVERT=1 sh scripts/flash_stm32.sh 2    # 브레이크가 반대로 돌 때
+BRAKE_COM_GND=1 sh scripts/flash_stm32.sh 2       # 모듈 COM을 GND에 연결할 때(push-pull, active high 3.3 V)
+```
+
+`BRAKE_EN_FREE=1`은 브레이크가 완전히 풀렸을 때 EN을 활성화한다(기본은 EN 비활성 = 드라이버 상시 활성).
+
 스크립트는 OpenOCD `program ... verify reset exit`를 사용한다. 업로드 성공 후 해당 보드의 라벨과 firmware node 번호를 맞춰 둔다. Windows에서 STM32CubeProgrammer를 쓰면 ST-LINK의 serial을 선택하고 해당 `.elf`를 업로드한다. `.bin`을 사용할 때의 시작 주소는 `0x08000000`이다.
 
 클럭 오류가 나면 임의로 baud/sample값을 바꾸기 전에 Nucleo의 ST-LINK MCO8MHz/HSE bypass 연결부터 확인한다.
