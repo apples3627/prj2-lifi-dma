@@ -4,7 +4,7 @@
 
 ```
 웹 페이지 ──USB 500,000 baud──▶ Uno ──SPI──▶ #3 ──UART──▶ #1, #2
-웹 페이지 ◀──────── ACK / METRICS ────────── #3 ◀── ACK ── #1, #2
+웹 페이지 ◀──── ACK / METRICS / REAR_STATE ──── #3 ◀── ACK ── #1, #2
 ```
 
 - Web Serial로 Uno 포트를 **500,000 baud, 8N1**로 연다. Uno 포트는 한 프로그램만 열 수 있으므로 PC 대시보드를 닫는다.
@@ -47,6 +47,7 @@ payload `<IBBBBH` (10B):
 | 7 | GET_STATUS | 유지 |
 | 8 | START | 유지 |
 | 9 | STOP | 유지 |
+| 11 | SET_BRAKE (뒷차 브레이크, 아래 절) | 유지 |
 
 **반드시 지킬 것**
 
@@ -83,7 +84,7 @@ payload `<IBBH`: command_id, state, reason, applied_epoch.
 
 ## 4. DMA ON/OFF 비교 절차
 
-1. **SET_TEST mode=1**: PRBS 시험 패턴 송신. 속도 입력 #1도 이 동안은 프레임을 쉬지 않고 연속 송신하므로 BER 표본이 충분하다. 시험 중에는 속도 프레임을 보내지 않아 앞차/뒷차 속도 표시는 3.5초 뒤 비게 된다.
+1. **SET_TEST mode=1**: PRBS 시험 패턴 송신. 속도 입력 #1도 이 동안은 프레임을 쉬지 않고 연속 송신하므로 BER 표본이 충분하다. 시험 중에는 속도 프레임을 보내지 않아 속도 표시는 3.5초 뒤 비게 된다.
 2. **CALIBRATE** 한 번: 각 노드의 idle 기준값을 잰다. 이후 METRICS validity bit4(16)가 켜지면 기준이 안정적이다.
 3. 모드마다 반복: **SET_MODE mode=0 또는 1** → APPLIED 후 1~2초 버림 → 5초 이상 METRICS 수집. 순서 효과를 줄이려면 OFF→ON→ON→OFF처럼 번갈아 한다.
 4. **SET_TEST mode=0**: 속도 제어로 돌아간다. #1은 1초 안에 현재 속도를 다시 보낸다.
@@ -130,50 +131,60 @@ BER = error_bits / compared_bits. node 3 fragment 0의 flags bit3이 켜져 있�
 
 ## 역방향 프레임 (뒷차 ACK)
 
-광 링크는 양방향이다. #1(앞차) 속도 빌드가 #2(뒷차)의 역방향 광 프레임(ACK)을 복조해 **source 1**인 RX_CANDIDATE(type 0x11, 36 byte)로 보낸다. #3이 Uno/PC/웹으로 그대로 전달한다. 레이아웃은 이전과 같다: candidate_id u32 @0, optical_seq u32 @4(= ACK된 정방향 seq), start @8, chip_q16 @12, status u16 @16, len = 16 @18, payload[16] @19, crc8 @35.
+제거됨. 광 링크는 #1 → #2 단방향이며 source 1 RX_CANDIDATE(ACK)와 source 2 TX_REFERENCE는 더 이상 나오지 않는다.
 
-역방향 프레임은 뒷차가 받은 정방향 payload를 **그대로 되돌려 보낸 echo**다. #2는 CRC·헤더가 맞는 정방향 프레임마다 ACK를 보내며, 정방향 프레임이 없으면 ACK도 없다(keep-alive 없음). 모드/속도 변경 이전 payload는 echo하지 않는다.
+## SET_BRAKE (CONTROL opcode 11)
 
-| status 비트 | 의미 |
-|---|---|
-| 0 | header ok |
-| 1 | aligned |
-| 2 | CRC ok |
-| 3 | 반전 극성 |
-| 4 | PRBS 시험 모드 |
-| 5 | echo가 #1이 그 seq로 보낸 payload와 일치 |
-| 6 | 뒷차 정지 요청(#2 파란 B1 버튼 토글) |
+웹/PC가 뒷차(#2) 스텝모터 브레이크 각도를 지정하는 명령이다. 프레임은 2절의 CONTROL과 같고 header의 `epoch`는 **현재 epoch**(epoch 변경·일시 정지 없음)다. payload `<IBBBBH` (10B):
 
-속도 프레임의 echo payload(앞차 속도 payload와 같음): payload[0..1] 슬라이더 ADC(앞차 STOP 중 0), [2..3] 속도 %, [8..9] flags(bit13 0x2000 속도 프레임, bit14 0x4000 앞차 STOP). PRBS 시험 프레임은 PRBS byte를 echo한다. 뒷차 속도·BER 로직은 계속 `source === 2`만 걸러서 써야 하며 source 1 프레임을 섞으면 안 된다(BER는 #1→#2 방향이다). `pc/core.py`의 `AppState.rear`가 기준 구현이다.
+| offset | 필드 | 값 |
+|---|---|---|
+| 0 | command_id u32 | 기존 명령과 같은 규칙 (1부터 증가, 0x40000000 미만) |
+| 4 | opcode u8 | 11 |
+| 5 | mode u8 | 0 |
+| 6 | rate u8 | 0 |
+| 7 | reserved u8 | 0 |
+| 8 | value u16 | 브레이크 0~1000 (0.1 %, 1000 = 90°) |
 
-### 웹 개발자용 변경 안내
+- #3이 #2로 중계하고 즉시 ACK APPLIED(applied_epoch = 현재 epoch)를 돌려준다.
+- 1000을 넘는 값은 무시된다. 해상도는 1000 → 100 half-step이라 1 %가 약 0.9°다.
+- 웹 명령은 4 ms/half-step으로 움직인다. 해제는 value = 0.
+- `web/link-monitor.js`의 `encodeBrakeCommand({id, run, epoch, value})`가 COBS + 0x00까지 붙은 전체 프레임을 만든다. 예(run=0x1234, epoch=5, id=7, value=450): `03014001043412050207010101010101020a010102070101020b010105c201411d00`
 
-source 1 프레임은 이제 상태 보고가 아니라 echo다. 사이트는 더 이상 payload[2..3]이 상태 코드 1/2/3이라고 기대하면 안 된다(현재 사이트는 payload[0..1] > 100이거나 payload[2..3] ∉ {1,2,3}인 프레임을 버리므로 새 ACK가 전부 거부된다). 대신 다음을 표시한다.
+## REAR_STATE (type 0x14, source 2, 16 B)
 
-- ACK seq: `optical_seq`(@4).
-- 일치 여부: status bit 5.
-- 뒷차 정지 요청: status bit 6.
-- 속도 프레임(payload flags bit13, 즉 payload[8..9] & 0x2000, 그리고 status bit4 PRBS 아님)이면 payload bytes 2..3의 echo된 속도 %.
-- 링크 생존: 앞차가 송신 중일 때 최근 3.5초 안에 ACK가 있으면 "연결됨". 이전의 상태 코드 기반 판정은 쓰지 않는다.
-- 필터: status bit0과 bit2가 모두 켜진 source 1 프레임만 사용한다.
-
-## 수신 에러 코드 (RX_STATUS 0x13)
-
-#2(source 2, 정방향 수신기)와 #1 속도 빌드(source 1, ACK 수신기)가 1초마다, 그리고 `code`가 바뀐 뒤 100 ms 안에 보낸다. #3이 그대로 Uno/PC/웹으로 전달한다. payload 44 byte, little-endian. 명령으로 새 epoch가 시작되면 카운터는 0으로 돌아간다.
+#2가 브레이크 이동 중이거나 방금 바뀐 동안 100 ms마다, 그 외에는 1초마다 보낸다. #3이 그대로 전달한다. little-endian.
 
 | offset | 필드 |
 |---|---|
 | 0 | report_id u32 |
-| 4 | node u8 (1 또는 2) |
+| 4 | front_speed_x10 u16 (0.1 %, 마지막 정상 속도 프레임 기준; 앞차 STOP이면 0; 0xFFFF = 아직 없음) |
+| 6 | brake_angle_x10 u16 (0.1°, 0..900) |
+| 8 | brake_target_x10 u16 |
+| 10 | rear_speed_x10 u16 (0.1 %, = front × (1 − angle/90°); 0xFFFF = 없음) |
+| 12 | flags u8: bit0 정방향 링크 OK(3.5초 안에 정상 프레임), bit1 모터 움직임, bit2 앞차 STOP, bit3 B1 누르는 중 |
+| 13 | brake_source u8: 0 없음, 1 B1, 2 명령 |
+| 14 | 마지막 정방향 광 seq 하위 16 bit u16 |
+
+km/h = % × 1.2 (0~100 % ↔ 0~120 km/h). 기준 구현은 `pc/protocol.py`의 `parse_rear_state`다.
+
+## 수신 에러 코드 (RX_STATUS 0x13)
+
+#2(source 2, 수신기)만 1초마다, 그리고 `code`가 바뀐 뒤 100 ms 안에 보낸다. #3이 그대로 Uno/PC/웹으로 전달한다. payload 44 byte, little-endian. 명령으로 새 epoch가 시작되면 카운터는 0으로 돌아간다.
+
+| offset | 필드 |
+|---|---|
+| 0 | report_id u32 |
+| 4 | node u8 (항상 2) |
 | 5 | code u8 (현재 상태, 아래 표) |
 | 6 | last_event u8 (가장 최근 오류 이벤트 코드, 0 = 없음) |
 | 7 | flags u8: bit0 빛 변화 있음(1초 안에 ADC p-p ≥ 40), bit1 포화(1초 안에 ADC ≥ 4090), bit2 마지막 정상 프레임 극성 반전, bit3 링크 OK(3.5초 안에 정상 프레임) |
 | 8 | frames_ok u32 |
 | 12 | crc_errors u32 |
 | 16 | header_errors u32 (run/epoch/속도 불일치) |
-| 20 | ack_mismatch u32 (#1만: echo가 #1이 보낸 값과 다름) |
-| 24 | ack_timeouts u32 (#1만: 송신 후 1.5초 안에 ACK 없음) |
-| 28 | tx_frames u32 (이 노드가 보낸 광 프레임: #1 정방향 프레임 / #2 ACK echo) |
+| 20 | ack_mismatch u32 (항상 0) |
+| 24 | ack_timeouts u32 (항상 0) |
+| 28 | tx_frames u32 (항상 0) |
 | 32 | ms_since_last_ok u32 (0xFFFFFFFF = 없음) |
 | 36 | contrast u16 (마지막 256표본 block의 ADC max−min) |
 | 38 | level u16 (slicer 임계값, ADC) |
@@ -187,31 +198,29 @@ source 1 프레임은 이제 상태 보고가 아니라 echo다. 사이트는 �
 | 2 | NO_FRAME | 빛은 있으나 프레임 없음 (3.5초) |
 | 3 | CRC | 체크섬(CRC) 오류 |
 | 4 | HEADER | 헤더 불일치 (run/epoch/속도) |
-| 5 | ACK_MISMATCH | ACK 내용 불일치 |
+| 5 | (사용 안 함) | 이전 ACK 불일치 — 더 이상 만들어지지 않음 |
 | 6 | SATURATED | 수광 포화 (ADC 최대) |
 | 7 | INVERTED | 극성 반전 수신 |
-| 8 | ACK_TIMEOUT | ACK 시간 초과 (1.5초) |
+| 8 | (사용 안 함) | 이전 ACK 시간 초과 — 더 이상 만들어지지 않음 |
 
-`code`의 우선순위: SATURATED > NO_SIGNAL > 3.5초 안의 오류 이벤트(CRC/HEADER/ACK_MISMATCH/ACK_TIMEOUT) > NO_FRAME > INVERTED > OK. `last_event`는 같은 코드 값을 쓰며 0이면 오류 없음이다. 기준 구현은 `pc/protocol.py`의 `parse_rx_status`와 `RX_ERROR_TEXT`다.
+`code`의 우선순위: SATURATED > NO_SIGNAL > 3.5초 안의 오류 이벤트(CRC/HEADER) > NO_FRAME > INVERTED > OK. `last_event`는 같은 코드 값을 쓰며 0이면 오류 없음이다. 기준 구현은 `pc/protocol.py`의 `parse_rx_status`와 `RX_ERROR_TEXT`다.
 
 ## 송수신 데이터 메뉴
 
-PC 대시보드의 "송수신 데이터" 탭(`pc/link_tab.py`)과 웹 모듈 `web/link-monitor.js`가 같은 내용을 보여준다.
+PC 대시보드의 "송수신 데이터" 탭(`pc/link_tab.py`)과 웹 모듈 `web/link-monitor.js`가 같은 내용을 보여준다. 광 링크는 단방향이므로 #1 송신과 #2 수신만 있다.
 
-- 위쪽 카드 두 개: "#1 수신 상태 (ACK)", "#2 수신 상태 (정방향)". RX_STATUS의 큰 코드 문구(0이 아니면 빨간색), OK/CRC/헤더/ACK 불일치/ACK 시간 초과/송신 프레임 카운터, contrast·level·peak, 마지막 정상 수신 후 경과 ms.
-- 아래쪽 목록 네 개(최신이 맨 위, 시간·seq·16 byte hex·상태):
+- 위쪽 카드: "#2 수신 상태". RX_STATUS의 큰 코드 문구(0이 아니면 빨간색), OK/CRC/헤더 카운터, contrast·level·peak, 마지막 정상 수신 후 경과 ms. #1의 수신 상태 카드는 없다.
+- 아래쪽 목록 두 개(최신이 맨 위, 시간·seq·16 byte hex·상태):
 
 | 목록 | 프레임 | 내용 |
 |---|---|---|
 | #1 송신 | TX_REFERENCE source 1 (22 B: optical_seq u32, rate u8, len=16 u8, data[16]) | 정방향으로 보낸 프레임. 속도/방향 프레임은 매번, 연속·PRBS 모드는 1 Hz |
-| #1 수신 (ACK) | RX_CANDIDATE source 1 | #2가 되돌려 보낸 ACK echo. optical_seq = ACK된 정방향 seq. status bit5 일치, bit6 정지 요청 |
 | #2 수신 | RX_CANDIDATE source 2 | 정방향 수신. bit0 헤더 OK, bit2 CRC OK, bit3 반전, bit4 PRBS. CRC 실패 프레임도 bit2 = 0으로 보고된다 |
-| #2 송신 (ACK) | TX_REFERENCE source 2 | #2가 방금 보낸 ACK echo. 같은 22 B 구조, optical_seq = ACK된 정방향 seq, data = echo한 16 byte |
 
 - 이벤트 목록: 노드의 `code`가 바뀔 때마다 시간·노드·코드·문구를 남긴다.
-- source 2 TX_REFERENCE는 이 목록에만 쓴다. 기존 로직은 계속 source 1 TX_REFERENCE만 송신 참조로 사용한다.
+- 뒷차 브레이크 상태(REAR_STATE)는 한 줄로 각도·뒷차 속도를 보여준다.
 
-웹에서는 `web/link-monitor.js`를 사이트의 `prj2.js` 옆에서 import한다. 사이트의 `createUnoReader`가 `decodeFrame`에 성공한 뒤 (기존처럼 `raw[3] & 4` invalid 플래그 프레임을 먼저 버리고) `parseLinkFrame(raw[1], raw[2], payload)`를 호출해 결과를 `createLinkLog().push(entry, performance.now())`에 넣는다. `payload`는 헤더 20 byte와 끝 CRC16 2 byte를 뺀 `DataView`다. 화면은 `log.streams['1tx'|'1rx'|'2rx'|'2tx']`(최신 먼저), `log.status[1|2]`(최근 RX_STATUS), `log.events`를 그리면 된다. 자세한 호출 예는 파일 맨 위 주석에 있다.
+웹에서는 `web/link-monitor.js`를 사이트의 `prj2.js` 옆에서 import한다. 사이트의 `createUnoReader`가 `decodeFrame`에 성공한 뒤 (기존처럼 `raw[3] & 4` invalid 플래그 프레임을 먼저 버리고) `parseLinkFrame(raw[1], raw[2], payload)`를 호출해 결과를 `createLinkLog().push(entry, performance.now())`에 넣는다. `payload`는 헤더 20 byte와 끝 CRC16 2 byte를 뺀 `DataView`다. 화면은 `log.streams['1tx'|'2rx']`(최신 먼저), `log.status[2]`(최근 RX_STATUS), `log.events`, `log.rearState`(최근 REAR_STATE)를 그리면 된다. 자세한 호출 예는 파일 맨 위 주석에 있다.
 
 ## 5. 관련 파일
 

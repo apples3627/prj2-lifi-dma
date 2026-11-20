@@ -115,36 +115,11 @@ static void credit(unsigned link, uint8_t type, uint32_t seq) {
 #endif
 
 #if NODE == 1
-/* #1 front car: KY-008 laser on D12/PA6 (forward data), BPW34 TIA on A2/PA4
- * (rear car's ACK), slide potentiometer on A0/PA0 (speed), B1 = STOP. */
+/* #1 front car: KY-008 laser on D12/PA6 (forward data), slide potentiometer
+ * on A0/PA0 (speed), B1 = STOP. One-way link: #1 only transmits. */
 static uint8_t tx_packet[35], tx_payload[16];
-static uint32_t rx_tx_count; /* optical frames this node sent */
-/* Recently sent payloads, to check the rear car's echo (ACK). */
-#define SENT_HISTORY 8u
-typedef struct {
-    uint32_t seq, at;
-    uint8_t payload[16];
-    bool valid, acked, timed_out;
-} sent_frame_t;
-static sent_frame_t sent[SENT_HISTORY];
-static bool sent_match(uint32_t seq, const uint8_t *payload) {
-    const sent_frame_t *e = &sent[seq % SENT_HISTORY];
-    if (!e->valid || e->seq != seq)
-        return false;
-    for (unsigned i = 0; i < 16; i++)
-        if (e->payload[i] != payload[i])
-            return false;
-    return true;
-}
 static uint32_t optical_seq;
 static bool was_emitting;
-/* Half duplex: after a frame #1 stays silent until the rear car's ACK has
- * arrived or its slot has passed, so the two lasers never overlap (each
- * receiver also picks up its own laser by reflection/coupling). ACK slot =
- * our frame + #2's decode delay + the echo frame + margin. */
-static uint32_t ack_wait_until;
-/* One NRZ bit is 1/0.5/0.25 ms, so a frame lasts 288/144/72 ms. */
-static uint32_t frame_ms(void) { return (uint32_t)P2_OPTICAL_CHIPS >> (rate_id > 2 ? 0 : rate_id); }
 /* Slide potentiometer (ELB030638, 0..5 V) sets the car speed 0..100 %. Its
  * output reaches PA0 through 10k/15k (5 V -> ~3.0 V, ADC ~3720), the wiring
  * the Little Highway web simulator assumes. A frame is sent when the speed
@@ -165,10 +140,13 @@ static uint16_t slider_raw(void) { return (uint16_t)(slider_q4 >> 4); }
 static uint16_t speed_centre(unsigned percent) {
     return (uint16_t)(SLIDER_LOW + (percent * SLIDER_SPAN + 50u) / 100u);
 }
-/* PA0 is sampled by ADC2 at 64 kS/s; adc_aux_sum holds the 256 samples of
- * one half buffer (4 ms). Average them, then a 1/4 IIR (~16 ms). */
-static void slider_update(uint32_t sum256) {
-    uint32_t sample_q4 = sum256 >> 4; /* (sum / 256) << 4 */
+/* PA0 is sampled at 1 kS/s; one half buffer holds 16 samples (16 ms).
+ * Average them, then a 1/4 IIR (~64 ms). */
+static void slider_update(const uint16_t *samples, unsigned n) {
+    uint32_t sum = 0;
+    for (unsigned i = 0; i < n; i++)
+        sum += samples[i];
+    uint32_t sample_q4 = (sum << 4) / n;
     if (!slider_ready) {
         slider_q4 = sample_q4;
         slider_ready = true;
@@ -228,7 +206,7 @@ static void tx_poll(void) {
         stop_pressed = false;
         return;
     }
-    if (optical_busy() || (int32_t)(board_ms - ack_wait_until) < 0)
+    if (optical_busy())
         return;
     uint16_t field0 = 0, field1 = 0, flags = 0;
     if (test_pattern) {
@@ -271,86 +249,51 @@ static void tx_poll(void) {
                       (board_mode ? 1 : 0) | (test_pattern ? 2 : 0) | (amc ? 4 : 0), tx_payload);
     /* Best-effort analyzer reference. Optical timing is local to this board. */
     make_reference();
-    sent_frame_t *e = &sent[optical_seq % SENT_HISTORY];
-    e->seq = optical_seq;
-    e->at = board_ms;
-    e->valid = true;
-    e->acked = e->timed_out = false;
-    for (unsigned i = 0; i < 16; i++)
-        e->payload[i] = tx_payload[i];
-    rx_tx_count++;
     optical_start(tx_packet, rate_id);
     was_emitting = true;
-    ack_wait_until = board_ms + 2u * frame_ms() + 100u;
 }
 #endif
-#if NODE == 2 || defined(P2_DUAL_RX)
-/* Optical packet flag bit 3 marks the rear car's reverse frames (#2 -> #1).
- * Each receiver drops frames of its own direction, e.g. its own laser seen
- * through a reflection; the bit lives in the packet header, not the payload,
- * so PRBS test payloads cannot set it by chance. */
-enum { OPTICAL_REVERSE = 8u };
+#if NODE == 2
 static p2_demod_t demod;
 static uint32_t candidate_id;
-/* Packet flag bit 4 on a reverse frame: B1 on #2 latched a stop request. */
-enum { OPTICAL_REAR_STOP = 16u };
-#if NODE == 2
-/* Rear car ACK (#2 -> #1 over the D7 laser): every CRC-valid forward frame
- * is echoed back with its 16-byte payload unchanged and the forward optical
- * seq in the packet header. Only the newest one waits while the laser is busy. */
-static uint32_t ack_seq, rear_button_changed;
-static bool ack_pending, ack_have, rear_stop, rear_button_raw, rear_button_stable;
-static uint8_t rear_packet[35], ack_payload[16];
-#endif
-#endif
-#if NODE == 2
 static uint16_t wave[256];
 static uint32_t wave_start, wave_id, scope_time, wave_sent_at;
 static uint16_t wave_offset;
 static bool wave_active, wave_wait;
 static unsigned wave_retry;
 static p2_frame_t wave_frame;
-#endif
-#if NODE == 2 || defined(P2_DUAL_RX)
-/* Receiver error codes, reported in RX_STATUS (type 0x13) by #2 (forward
- * receiver) and the #1 speed build (ACK receiver):
+/* Receiver error codes, reported in RX_STATUS (type 0x13) by #2:
  * 0 OK, 1 NO_SIGNAL (no light change for 1 s), 2 NO_FRAME (light but no
  * frame for 3.5 s), 3 CRC (checksum), 4 HEADER (run/epoch/rate mismatch),
- * 5 ACK_MISMATCH (#1: echo differs from what was sent), 6 SATURATED (ADC
- * at the top), 7 INVERTED (frames decode with reversed polarity),
- * 8 ACK_TIMEOUT (#1: no ACK 1.5 s after sending). */
+ * 6 SATURATED (ADC at the top), 7 INVERTED (frames decode with reversed
+ * polarity). 5 and 8 belonged to the removed two-way ACK link. */
 enum {
     RXE_OK = 0,
-    RXE_NO_SIGNAL,
-    RXE_NO_FRAME,
-    RXE_CRC,
-    RXE_HEADER,
-    RXE_ACK_MISMATCH,
-    RXE_SATURATED,
-    RXE_INVERTED,
-    RXE_ACK_TIMEOUT
+    RXE_NO_SIGNAL = 1,
+    RXE_NO_FRAME = 2,
+    RXE_CRC = 3,
+    RXE_HEADER = 4,
+    RXE_SATURATED = 6,
+    RXE_INVERTED = 7
 };
-enum { RX_SIGNAL_MS = 1000u, RX_LINK_MS = 3500u, RX_ACK_MS = 1500u, RX_REPORT_MS = 1000u };
+enum { RX_SIGNAL_MS = 1000u, RX_LINK_MS = 3500u, RX_REPORT_MS = 1000u };
 typedef struct {
-    uint32_t ok, crc, header, ack_mismatch, ack_timeout, report_id;
+    uint32_t ok, crc, header, report_id;
     uint32_t last_ok, last_signal, last_saturated, last_event_at, sent_at;
     uint16_t contrast, level, peak;
     uint8_t last_event, sent_code;
     bool seen_ok, seen_signal, seen_saturated, inverted;
 } rx_stats_t;
 static rx_stats_t rx;
-#if NODE == 2
-static uint32_t rx_tx_count;
-#endif
 static void rx_event(uint8_t code) {
     rx.last_event = code;
     rx.last_event_at = board_ms;
 }
-static void rx_block(const uint16_t *block, unsigned n) {
+static void rx_block(const uint16_t *samples, unsigned n) {
     uint16_t peak = 0;
     for (unsigned i = 0; i < n; i++)
-        if (block[i] > peak)
-            peak = block[i];
+        if (samples[i] > peak)
+            peak = samples[i];
     rx.peak = peak;
     rx.contrast = demod.contrast;
     rx.level = demod.threshold;
@@ -377,23 +320,14 @@ static uint8_t rx_code(void) {
     return rx.inverted ? RXE_INVERTED : RXE_OK;
 }
 static void rx_reset(void) { rx = (rx_stats_t){.sent_code = 0xff}; }
-/* RX_STATUS payload (44 B, little-endian): report_id u32, node u8, code u8,
- * last_event u8, flags u8 (bit0 light changing, bit1 saturated, bit2
- * inverted, bit3 link ok), frames_ok, crc_errors, header_errors,
- * ack_mismatch, ack_timeouts, tx_frames, ms_since_last_ok (u32 each,
- * 0xFFFFFFFF = never), contrast u16, level u16, peak u16, reserved u16.
+/* RX_STATUS payload (44 B, little-endian): report_id u32, node u8 (2),
+ * code u8, last_event u8, flags u8 (bit0 light changing, bit1 saturated,
+ * bit2 inverted, bit3 link ok), frames_ok, crc_errors, header_errors, 0, 0,
+ * 0, ms_since_last_ok (u32 each, 0xFFFFFFFF = never), contrast u16,
+ * level u16, peak u16, reserved u16. The three zero words were the ACK
+ * counters of the removed two-way link; the layout is kept for the web.
  * Sent every second and within 100 ms of a code change. */
 static void rx_report_poll(void) {
-#ifdef P2_DUAL_RX
-    for (unsigned i = 0; i < SENT_HISTORY; i++) {
-        sent_frame_t *e = &sent[i];
-        if (e->valid && !e->acked && !e->timed_out && board_ms - e->at >= RX_ACK_MS) {
-            e->timed_out = true;
-            rx.ack_timeout++;
-            rx_event(RXE_ACK_TIMEOUT);
-        }
-    }
-#endif
     if (command_pending)
         return;
     uint8_t code = rx_code();
@@ -412,8 +346,8 @@ static void rx_report_poll(void) {
     f.data[5] = code;
     f.data[6] = rx.last_event;
     f.data[7] = flags;
-    uint32_t values[7] = {rx.ok,          rx.crc,      rx.header, rx.ack_mismatch,
-                          rx.ack_timeout, rx_tx_count, rx.seen_ok ? now - rx.last_ok : 0xffffffffu};
+    uint32_t values[7] = {rx.ok, rx.crc, rx.header, 0, 0, 0,
+                          rx.seen_ok ? now - rx.last_ok : 0xffffffffu};
     for (unsigned i = 0; i < 7; i++)
         p2_put32(f.data + 8 + 4 * i, values[i]);
     p2_put16(f.data + 36, rx.contrast);
@@ -425,18 +359,112 @@ static void rx_report_poll(void) {
         rx.sent_code = code;
     }
 }
-#endif
-#if NODE == 2 || defined(P2_DUAL_RX)
+
+/* ---- Rear-car brake: stepper on D4..D7 through an IN1..IN4 driver ----
+ * SBD-KH56KM2-901: 2-phase hybrid stepper, 1.8 deg/step, external supply.
+ * Half-step sequence (0.9 deg), brake travel 0..90 deg = 0..100 half-steps.
+ * The rear car's speed = received front speed x (1 - angle / 90 deg); the
+ * front car is not affected. B1: hold (> 300 ms) to tighten step by step,
+ * tap to release. The web/PC can set the brake with CONTROL opcode 11. */
+/* Commands move at 4 ms/half-step (90 deg in 0.4 s); holding B1 moves at
+ * 25 ms/half-step (90 deg in 2.5 s) so the brake can be set finely. */
+enum { BRAKE_STEPS = 100u, BRAKE_STEP_US = 4000u, BRAKE_HOLD_STEP_US = 25000u, BRAKE_HOLD_MS = 300u };
+enum { BRAKE_SRC_NONE = 0, BRAKE_SRC_BUTTON = 1, BRAKE_SRC_COMMAND = 2 };
+static const uint8_t brake_phase[8] = {0x1, 0x5, 0x4, 0x6, 0x2, 0xa, 0x8, 0x9}; /* IN4..IN1 bits */
+static int32_t brake_pos, brake_target;
+static uint32_t brake_step_at, brake_pressed_at, brake_button_changed, brake_report_at;
+static bool brake_button_raw, brake_button_stable, brake_holding;
+static uint8_t brake_source;
+/* Last valid forward speed frame: speed in 0.1 % (0xFFFF = none). */
+static uint16_t forward_speed_x10 = 0xffffu;
+static uint32_t forward_ok_at, forward_seq;
+static bool forward_stop, forward_seen, brake_report_due;
+static uint32_t rear_report_id;
+
+static void brake_outputs(uint8_t bits) {
+    /* IN1 = D4/PB5, IN2 = D5/PB4, IN3 = D6/PB10, IN4 = D7/PA8 */
+    GPIOB->BSRR = ((bits & 1u) ? (1u << 5) : (1u << (5 + 16))) |
+                  ((bits & 2u) ? (1u << 4) : (1u << (4 + 16))) |
+                  ((bits & 4u) ? (1u << 10) : (1u << (10 + 16)));
+    GPIOA->BSRR = (bits & 8u) ? (1u << 8) : (1u << (8 + 16));
+}
+static void brake_set_target(int32_t steps, uint8_t source) {
+    if (steps < 0)
+        steps = 0;
+    if (steps > (int32_t)BRAKE_STEPS)
+        steps = BRAKE_STEPS;
+    brake_target = steps;
+    brake_source = source;
+    brake_report_due = true;
+}
+/* Angle in 0.1 deg: half-step = 0.9 deg. */
+static uint16_t brake_angle_x10(int32_t steps) { return (uint16_t)(steps * 9); }
+static uint16_t rear_speed_x10(void) {
+    if (forward_speed_x10 == 0xffffu)
+        return 0xffffu;
+    return (uint16_t)((uint32_t)forward_speed_x10 * (BRAKE_STEPS - (uint32_t)brake_pos) / BRAKE_STEPS);
+}
+/* REAR_STATE (type 0x14, 16 B): report_id u32, front speed x10 u16 (0.1 %,
+ * 0xFFFF none), brake angle x10 u16 (0.1 deg), brake target x10 u16, rear
+ * speed x10 u16 (front x (1 - angle/90), 0xFFFF none), flags u8 (bit0 link
+ * ok, bit1 motor moving, bit2 front STOP, bit3 B1 held), brake source u8
+ * (0 none, 1 B1, 2 command), last forward optical seq low16 u16. Sent every
+ * 100 ms while the brake moves or after a change, otherwise every second. */
+static void rear_state_report(void) {
+    bool moving = brake_pos != brake_target;
+    uint32_t period = (moving || brake_report_due) ? 100u : 1000u;
+    if (command_pending || board_ms - brake_report_at < period)
+        return;
+    p2_frame_t f;
+    frame_init(&f, P2_REAR_STATE, 16);
+    p2_put32(f.data, rear_report_id++);
+    p2_put16(f.data + 4, forward_speed_x10);
+    p2_put16(f.data + 6, brake_angle_x10(brake_pos));
+    p2_put16(f.data + 8, brake_angle_x10(brake_target));
+    p2_put16(f.data + 10, rear_speed_x10());
+    f.data[12] = (forward_seen && board_ms - forward_ok_at < RX_LINK_MS ? 1u : 0) |
+                 (moving ? 2u : 0) | (forward_stop ? 4u : 0) | (brake_holding ? 8u : 0);
+    f.data[13] = brake_source;
+    p2_put16(f.data + 14, (uint16_t)forward_seq);
+    if (upstream(&f)) {
+        brake_report_at = board_ms;
+        brake_report_due = moving;
+    }
+}
+static void brake_poll(void) {
+    bool raw = !(GPIOC->IDR & (1u << 13));
+    if (raw != brake_button_raw) {
+        brake_button_raw = raw;
+        brake_button_changed = board_ms;
+    }
+    if (board_ms - brake_button_changed >= 25u && raw != brake_button_stable) {
+        brake_button_stable = raw;
+        if (raw)
+            brake_pressed_at = board_ms;
+        else if (brake_holding) {
+            brake_holding = false;
+            brake_set_target(brake_pos, BRAKE_SRC_BUTTON); /* stay where released */
+        } else
+            brake_set_target(0, BRAKE_SRC_BUTTON); /* tap: release */
+    }
+    if (brake_button_stable && !brake_holding && board_ms - brake_pressed_at >= BRAKE_HOLD_MS) {
+        brake_holding = true;
+        brake_set_target(BRAKE_STEPS, BRAKE_SRC_BUTTON); /* tighten while held */
+    }
+    uint32_t now = DWT->CYCCNT;
+    uint32_t interval = (brake_holding ? BRAKE_HOLD_STEP_US : BRAKE_STEP_US) * 72u;
+    if (brake_pos != brake_target && now - brake_step_at >= interval) {
+        brake_step_at = now;
+        brake_pos += brake_target > brake_pos ? 1 : -1;
+        brake_report_due = true;
+    }
+    /* Coils stay energised (holding torque) while the brake is applied and
+     * are switched off once fully released. */
+    brake_outputs(brake_pos ? brake_phase[(uint32_t)brake_pos & 7u] : 0u);
+    rear_state_report();
+}
 static void demodulated(const uint8_t *body, uint32_t start, uint8_t spc, bool inverse, void *ctx) {
     (void)ctx;
-    bool reverse = (body[1] & OPTICAL_REVERSE) != 0;
-#if NODE == 2
-    if (reverse)
-        return;
-#else
-    if (!reverse)
-        return;
-#endif
     p2_frame_t f;
     frame_init(&f, P2_RX_CANDIDATE, 36);
     p2_put32(f.data, candidate_id++);
@@ -447,14 +475,6 @@ static void demodulated(const uint8_t *body, uint32_t start, uint8_t spc, bool i
                   p2_u16(body + 4) == epoch && body[10] == rate_id;
     uint16_t status = (header ? 1 : 0) | 2u | (prj2_crc8(body, 28) == body[28] ? 4u : 0) |
                       (inverse ? 8u : 0) | (test_pattern ? 16u : 0);
-#ifdef P2_DUAL_RX
-    /* bit5: the echoed payload equals what #1 sent with that seq;
-     * bit6: the rear car's B1 stop request is latched. */
-    if (sent_match(p2_u32(body + 6), body + 12))
-        status |= 32u;
-    if (body[1] & OPTICAL_REAR_STOP)
-        status |= 64u;
-#endif
     p2_put16(f.data + 16, status);
     f.data[18] = 16;
     for (unsigned i = 0; i < 16; i++)
@@ -472,66 +492,19 @@ static void demodulated(const uint8_t *body, uint32_t start, uint8_t spc, bool i
         rx.last_ok = board_ms;
         rx.seen_ok = true;
         rx.inverted = inverse;
-#ifdef P2_DUAL_RX
-        sent_frame_t *e = &sent[p2_u32(body + 6) % SENT_HISTORY];
-        if (e->valid && e->seq == p2_u32(body + 6)) {
-            e->acked = true;
-            /* The echo is over: free the channel after a short guard. */
-            if ((int32_t)(ack_wait_until - (board_ms + 5u)) > 0)
-                ack_wait_until = board_ms + 5u;
-        }
-        if (!(status & 32u)) {
-            rx.ack_mismatch++;
-            rx_event(RXE_ACK_MISMATCH);
-        }
-#endif
-    }
-#if NODE == 2
-    if (header && (status & 4u)) {
-        for (unsigned i = 0; i < 16; i++)
-            ack_payload[i] = body[12 + i];
-        ack_seq = p2_u32(body + 6);
-        ack_pending = ack_have = true;
-    }
-#endif
-}
-#endif
-#if NODE == 2
-/* Echo the newest received forward payload as soon as the laser is free.
- * B1 toggles a stop request, carried in the packet flags; a toggle with no
- * new forward frame re-sends the last echo so #1 learns about it. */
-static void rear_poll(void) {
-    bool raw = !(GPIOC->IDR & (1u << 13));
-    if (raw != rear_button_raw) {
-        rear_button_raw = raw;
-        rear_button_changed = board_ms;
-    }
-    if (board_ms - rear_button_changed >= 25u && raw != rear_button_stable) {
-        rear_button_stable = raw;
-        if (raw) {
-            rear_stop = !rear_stop;
-            ack_pending = ack_have;
+        forward_ok_at = board_ms;
+        forward_seen = true;
+        forward_seq = p2_u32(body + 6);
+        /* Speed frame: payload flags (bytes 8..9) bit13, speed % at 2..3,
+         * bit14 = front STOP. PRBS test frames carry no speed. */
+        uint16_t flags = p2_u16(body + 12 + 8);
+        if (!(body[1] & 2u) && (flags & (1u << 13))) {
+            uint16_t pct = p2_u16(body + 12 + 2);
+            forward_stop = (flags & (1u << 14)) != 0;
+            forward_speed_x10 = (uint16_t)((forward_stop ? 0u : (pct > 100u ? 100u : pct)) * 10u);
+            brake_report_due = true;
         }
     }
-    if (!ack_pending || paused || command_pending || optical_busy())
-        return;
-    ack_pending = false;
-    p2_optical_packet(rear_packet, run_id, epoch, ack_seq, rate_id,
-                      (board_mode ? 1u : 0) | (amc ? 4u : 0) | OPTICAL_REVERSE |
-                          (rear_stop ? OPTICAL_REAR_STOP : 0),
-                      ack_payload);
-    optical_start(rear_packet, rate_id);
-    rx_tx_count++;
-    /* Report the echo like #1's TX_REFERENCE (source 2): seq = acked forward
-     * seq, so the PC/web can list what #2 sent back. */
-    p2_frame_t f;
-    frame_init(&f, P2_TX_REFERENCE, 22);
-    p2_put32(f.data, ack_seq);
-    f.data[4] = rate_id;
-    f.data[5] = 16;
-    for (unsigned i = 0; i < 16; i++)
-        f.data[6 + i] = ack_payload[i];
-    upstream(&f);
 }
 static void wave_poll(void) {
     if (paused || command_pending || !wave_active)
@@ -718,18 +691,10 @@ static void reset_epoch(void) {
 #if NODE == 1
     was_emitting = false;
     optical_seq = 0;
-    for (unsigned i = 0; i < SENT_HISTORY; i++)
-        sent[i].valid = false;
     stop_pressed = false;
-    ack_wait_until = board_ms;
-    p2_demod_init(&demod, rate_id);
-    rx_reset();
-    rx_tx_count = 0;
 #elif NODE == 2
     p2_demod_init(&demod, rate_id);
     rx_reset();
-    rx_tx_count = 0;
-    ack_pending = ack_have = false; /* old-epoch payloads are not echoed */
     wave_active = wave_wait = false;
     wave_id = 0;
     scope_time = board_ms;
@@ -778,6 +743,24 @@ static void local_begin(void) {
     local_finished = true;
 }
 static void receive_command(p2_frame_t *f) {
+    if (f->length == 10 && f->data[4] == P2_SET_BRAKE) {
+        /* Brake only concerns #2: no pause, no epoch change. #3 relays it
+         * and answers at once; #2 reports the result in REAR_STATE. */
+        uint16_t value = p2_u16(f->data + 8);
+        if (value > 1000u)
+            return;
+#if NODE == 3
+        p2_frame_t relay = *f;
+        relay.source = 3;
+        relay.seq = sequences[P2_CONTROL]++;
+        uart_send(0, &relay);
+        ack(p2_u32(f->data), P2_ACK_APPLIED, 0);
+#elif NODE == 2
+        brake_set_target((int32_t)((value + 5u) / 10u), BRAKE_SRC_COMMAND);
+        ack(p2_u32(f->data), P2_ACK_APPLIED, 0);
+#endif
+        return;
+    }
     if (f->length != 10 || f->data[4] < 1 || f->data[4] > 9 || f->data[5] > 1 || f->data[6] > 2)
         return;
     uint32_t id = p2_u32(f->data);
@@ -941,8 +924,8 @@ static void process_frame(unsigned link, p2_frame_t *f) {
             return;
         }
     }
-    if (f->type == P2_RX_STATUS || (f->type == P2_TX_REFERENCE && f->source == 2)) {
-        /* Receiver reports and #2's echoed ACKs: display only, no BER ledger. */
+    if (f->type == P2_RX_STATUS || f->type == P2_REAR_STATE) {
+        /* #2 receiver and brake reports: display only, no BER ledger. */
         gateway_send(f);
         return;
     }
@@ -990,8 +973,7 @@ static void process_frame(unsigned link, p2_frame_t *f) {
             confirmed++;
         }
     } else if (f->type == P2_RX_CANDIDATE) {
-        if (f->source == 2) /* #1 reports the rear car's reverse frames */
-            analyze_candidate(f);
+        analyze_candidate(f);
         if (!gateway_send(f)) {
             pending_candidate = *f;
             candidate_waiting = true;
@@ -1153,7 +1135,7 @@ int main(void) {
     if (!board_init())
         board_error(1);
     cpu_previous = prj2_probe_snapshot();
-#if NODE == 2 || defined(P2_DUAL_RX)
+#if NODE == 2
     p2_demod_init(&demod, 0);
 #endif
     hello();
@@ -1173,13 +1155,7 @@ int main(void) {
         uint32_t first;
         if ((!command_pending || !local_started) && adc_half(block, &first)) {
 #if NODE == 1
-            if (demod.index != first) {
-                p2_demod_init(&demod, rate_id);
-                demod.index = first;
-            }
-            p2_demod_samples(&demod, block, 256, demodulated, 0);
-            rx_block(block, 256);
-            slider_update(adc_aux_sum);
+            slider_update(block, 16);
 #elif NODE == 2
             if (demod.index != first) {
                 p2_demod_init(&demod, rate_id);
@@ -1209,7 +1185,7 @@ int main(void) {
             control_tick = board_ms;
             command_poll();
         }
-#if NODE == 2 || defined(P2_DUAL_RX)
+#if NODE == 2
         rx_report_poll();
 #endif
 #if NODE == 1
@@ -1217,7 +1193,7 @@ int main(void) {
         GPIOB->BSRR = board_mode ? (1u << 8) : (1u << (8 + 16));
 #elif NODE == 2
         wave_poll();
-        rear_poll();
+        brake_poll();
 #else
         priority_poll();
         resume_poll();

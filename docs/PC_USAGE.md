@@ -26,13 +26,13 @@ python -m pc.dashboard --port /dev/cu.usbmodemXXXX --baud 500000 --no-auto
 
 슬라이드 가변저항 배선(5V 구동, 10kΩ/15kΩ 분압)은 `docs/WIRING.md` 5절을 따른다.
 
-#### 뒷차 상태(역방향 광)
+#### 뒷차 브레이크 (스텝모터)
 
-#2의 D7에서 #1의 A2로 가는 역방향 광 링크로 뒷차가 ACK를 돌려보낸다. #2는 CRC가 맞는 정방향 프레임마다 받은 payload를 그대로 되돌려 보내고, #1은 보낸 값과 비교한다. #2의 파란 B1 버튼은 "정지 요청"을 토글한다. 센서 탭의 "#2 뒷차 ACK · 역방향 광 (#2 D7 → #1 A2)" 카드에 ACK 프레임 번호와 일치 여부, 정지 요청 또는 뒷차가 받은 속도, 일치 횟수/ACK 수(일치 비율), 경과 시간이 표시된다. 정방향 프레임이 없으면 ACK도 없다. **주의:** #2의 D12(PA6)는 레이저 출력이 아니라 64 kHz 약 3 % 듀티의 진단 펄스(PA6→PB7 지터 점퍼용)를 낸다. 레이저를 #2 D12에 달면 항상 희미하게 켜져 있고 데이터가 없어 #1이 아무것도 받지 못한다. 반드시 D7에 연결하고, 레이저는 GPIO에 직결하므로 STM32 핀 전류 한계(약 20 mA)로 빔이 약하다. 수광부에 똑바로 겨누고 거리를 짧게 둔다([WIRING.md](WIRING.md) 6.3). 업로드는 #1 `sh scripts/flash_stm32.sh 1`, #2 `sh scripts/flash_stm32.sh 2`, #3 `sh scripts/flash_stm32.sh 3`이다.
+광 링크는 #1 → #2 단방향이다(역방향 ACK 링크는 제거됨). #2에는 스텝모터 브레이크(SBD-KH56KM2-901, D4~D7 → 드라이버 IN1~IN4, [WIRING.md](WIRING.md) 6.4)가 있다. #2의 B1을 300 ms보다 길게 누르면 브레이크가 조여지고(90°까지 2.5초) 놓은 자리에 머물며, 짧게 누르면 풀린다. 뒷차 속도 = 앞차 속도 × (1 − 각도/90°)이다. 센서 탭의 "#2 뒷차 브레이크 (스텝모터)" 카드에 앞차 속도, 브레이크 각도/목표, 뒷차 속도(%와 km/h), 움직임·B1 상태, 출처가 표시된다(REAR_STATE 0x14). 웹 페이지의 SET_BRAKE 명령으로도 조절할 수 있다([WEB_CONTROL.md](WEB_CONTROL.md)). 브레이크는 전원을 켤 때 기계적으로 풀린 위치여야 한다(홈 센서 없음). **주의:** #2의 D12(PA6)는 64 kHz 진단 펄스 출력이므로 아무 부하도 연결하지 않는다. 업로드는 #1 `sh scripts/flash_stm32.sh 1`, #2 `sh scripts/flash_stm32.sh 2`, #3 `sh scripts/flash_stm32.sh 3`이다.
 
 #### 웹 시뮬레이터(Little Highway)
 
-데스크톱 Chrome/Edge에서 https://lifi-little-highway-ire.ireman0811.chatgpt.site/ 를 연다. 입력 모드를 "PRJ2 · 우노 USB"로 선택하고 "우노 USB 연결"을 눌러 Uno 포트를 고른다(500,000 baud). 앞차 속도는 #1의 유선 TX_REFERENCE에서, 뒷차 속도는 #2가 CRC를 통과한 광 프레임에서 가져오며 0~5V를 0~120 km/h로 표시한다. Uno 포트는 한 프로그램만 열 수 있으므로 PC 대시보드를 먼저 닫는다. 웹 페이지에서 DMA ON/OFF 같은 명령을 보내는 규칙은 [WEB_CONTROL.md](WEB_CONTROL.md)를 따른다.
+데스크톱 Chrome/Edge에서 https://lifi-little-highway-ire.ireman0811.chatgpt.site/ 를 연다. 입력 모드를 "PRJ2 · 우노 USB"로 선택하고 "우노 USB 연결"을 눌러 Uno 포트를 고른다(500,000 baud). 앞차 속도는 #1의 유선 TX_REFERENCE에서, 뒷차 속도는 #2의 REAR_STATE(브레이크 반영)에서 가져오며 0~5V를 0~120 km/h로 표시한다. Uno 포트는 한 프로그램만 열 수 있으므로 PC 대시보드를 먼저 닫는다. 웹 페이지에서 DMA ON/OFF 같은 명령을 보내는 규칙은 [WEB_CONTROL.md](WEB_CONTROL.md)를 따른다.
 
 #### 변조 방식
 
@@ -40,7 +40,7 @@ python -m pc.dashboard --port /dev/cu.usbmodemXXXX --baud 500000 --no-auto
 
 다시 올려야 하는 보드는 #1뿐이다. #2/#3/Uno는 그대로 두고 대시보드만 다시 시작한다.
 
-`송수신 데이터` 탭은 #1/#2 수신기의 RX_STATUS(에러 코드, OK/CRC/헤더/ACK 카운터, contrast·level·peak)와 #1 송신, #1 수신(ACK), #2 수신, #2 송신(ACK) 프레임 목록(최근 60개, 최신이 위), 코드 변경 이벤트를 보여준다. 코드가 0이 아니면 빨간색으로 표시된다. 코드 표는 [WEB_CONTROL.md](WEB_CONTROL.md)를 참고한다.
+`송수신 데이터` 탭은 #2 수신기의 RX_STATUS(에러 코드, OK/CRC/헤더 카운터, contrast·level·peak)와 #1 송신, #2 수신 프레임 목록(최근 60개, 최신이 위), 코드 변경 이벤트를 보여준다. 코드가 0이 아니면 빨간색으로 표시된다. 코드 표는 [WEB_CONTROL.md](WEB_CONTROL.md)를 참고한다.
 
 `센서 및 광원` 탭에서 #3 조도 ADC, #1 슬라이드 가변저항(속도 %, 슬라이더 ADC, 정지), #2 KY-026의 최근 ADC와 파형 범위·변화폭을 확인한다. 각 값에 마지막 수신 시점이 표시된다. 슬라이더 값은 CRC를 통과한 속도 프레임을 사용하며 PRBS 시험 중에는 대기 상태를 표시한다. IR 송신기와 레이저는 D12(PA6)를 공유한다. 연결한 종류를 화면에서 직접 선택하고, #1 송신 참조와 #2 광 수신 CRC로 동작을 확인한다. 광출력 세기는 측정하지 않는다.
 

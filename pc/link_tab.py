@@ -4,9 +4,7 @@ from PySide6 import QtCore, QtWidgets
 
 LISTS = (
     ("1tx", "#1 송신"),
-    ("1rx", "#1 수신 (ACK)"),
     ("2rx", "#2 수신"),
-    ("2tx", "#2 송신 (ACK)"),
 )
 
 
@@ -34,9 +32,7 @@ class LinkTab(QtWidgets.QWidget):
         super().__init__()
         grid = QtWidgets.QGridLayout(self)
         self.cards = {}
-        for col, (node, title) in enumerate(
-            ((1, "#1 수신 상태 (ACK)"), (2, "#2 수신 상태 (정방향)"))
-        ):
+        for col, (node, title) in enumerate(((2, "#2 수신 상태 (단방향 광 링크)"),)):
             card = QtWidgets.QGroupBox(title)
             box = QtWidgets.QVBoxLayout(card)
             code = QtWidgets.QLabel("상태 대기")
@@ -46,7 +42,7 @@ class LinkTab(QtWidgets.QWidget):
             detail.setWordWrap(True)
             box.addWidget(code)
             box.addWidget(detail)
-            grid.addWidget(card, 0, col)
+            grid.addWidget(card, 0, 0, 1, 2)
             self.cards[node] = (code, detail)
         self.lists = {}
         mono = "font-family: Menlo, monospace; font-size: 12px"
@@ -56,16 +52,17 @@ class LinkTab(QtWidgets.QWidget):
             widget = QtWidgets.QListWidget()
             widget.setStyleSheet(mono)
             box.addWidget(widget)
-            grid.addWidget(card, 1 + i // 2, i % 2)
+            grid.addWidget(card, 1, i)
             self.lists[key] = widget
         card = QtWidgets.QGroupBox("수신 상태 변화 이벤트")
         box = QtWidgets.QVBoxLayout(card)
         self.events = QtWidgets.QListWidget()
         box.addWidget(self.events)
-        grid.addWidget(card, 3, 0, 1, 2)
-        grid.setRowStretch(1, 2)
-        grid.setRowStretch(2, 2)
-        grid.setRowStretch(3, 1)
+        grid.addWidget(card, 2, 0, 1, 2)
+        self.brake = QtWidgets.QLabel("브레이크 상태 대기")
+        grid.addWidget(self.brake, 3, 0, 1, 2)
+        grid.setRowStretch(1, 3)
+        grid.setRowStretch(2, 1)
 
     @staticmethod
     def _fill(widget, lines):
@@ -90,12 +87,6 @@ class LinkTab(QtWidgets.QWidget):
                 f"OK {st['frames_ok']} · CRC {st['crc_errors']} · "
                 f"헤더 {st['header_errors']}"
             ]
-            if node == 1:
-                lines[0] += (
-                    f" · ACK 불일치 {st['ack_mismatch']} · "
-                    f"ACK 시간 초과 {st['ack_timeouts']}"
-                )
-            lines[0] += f" · 송신 프레임 {st['tx_frames']}"
             lines.append(
                 f"contrast {st['contrast']} · level {st['level']} · peak {st['peak']}"
             )
@@ -118,6 +109,15 @@ class LinkTab(QtWidgets.QWidget):
             self._fill(
                 widget,
                 [entry_text(key, e, now) for e in reversed(state.link_log[key])],
+            )
+        rs = getattr(state, "rear_state", None)
+        if rs is None:
+            self.brake.setText("브레이크 상태 대기")
+        else:
+            rear = rs["rear_speed_x10"]
+            rear_text = "-" if rear is None else f"{rear / 10:.1f}%"
+            self.brake.setText(
+                f"뒷차 브레이크 {rs['brake_angle_x10'] / 10:.1f}° · 뒷차 속도 {rear_text}"
             )
         self._fill(
             self.events,

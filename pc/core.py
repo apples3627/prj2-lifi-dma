@@ -15,6 +15,8 @@ from .protocol import (
     METRICS,
     ERROR,
     RX_CANDIDATE,
+    REAR_STATE,
+    parse_rear_state,
     TX_REFERENCE,
     RX_STATUS,
     RX_ERROR_TEXT,
@@ -297,13 +299,11 @@ class AppState:
         self.last_optical_ok = None
         self.last_tx_reference = None
         self.speed = None
-        self.rear = None
-        self.rear_frames = 0
-        self.rear_matches = 0
+        self.rear_state = None
         self.received_message = None
         self.rx_status = {}
         self.rx_events = deque(maxlen=100)
-        self.link_log = {k: deque(maxlen=60) for k in ("1tx", "1rx", "2rx", "2tx")}
+        self.link_log = {k: deque(maxlen=60) for k in ("1tx", "2rx")}
         self.wave = None
         self.fft = None
         self.payload = None
@@ -333,16 +333,24 @@ class AppState:
         # Display incoming captures before a session is negotiated. Keep
         # experiment counters and control state tied to the negotiated run.
         if f.run != self.run_id and not (
-            preview and f.type in (WAVE, FFT, RX_CANDIDATE, METRICS, TX_REFERENCE, RX_STATUS)
+            preview and f.type in (WAVE, FFT, RX_CANDIDATE, METRICS, TX_REFERENCE, RX_STATUS, REAR_STATE)
         ):
             return
         if f.type == RX_STATUS:
             self._ingest_rx_status(f, now)
             return
-        if f.type == TX_REFERENCE and f.source in (1, 2) and len(f.data) == 22:
-            self._log_link(f"{f.source}tx", f.data, now, None)
-        if f.type == RX_CANDIDATE and f.source in (1, 2) and len(f.data) == 36:
-            self._log_link(f"{f.source}rx", f.data, now, struct.unpack_from("<H", f.data, 16)[0])
+        if f.type == REAR_STATE and f.source == 2:
+            try:
+                st = parse_rear_state(f.data)
+            except ValueError:
+                return
+            st["received_s"] = now
+            self.rear_state = st
+            return
+        if f.type == TX_REFERENCE and f.source == 1 and len(f.data) == 22:
+            self._log_link("1tx", f.data, now, None)
+        if f.type == RX_CANDIDATE and f.source == 2 and len(f.data) == 36:
+            self._log_link("2rx", f.data, now, struct.unpack_from("<H", f.data, 16)[0])
         if (
             f.type == TX_REFERENCE
             and f.source == 1
@@ -352,24 +360,9 @@ class AppState:
             self.rate = f.data[4]
             self.last_tx_reference = (struct.unpack_from("<I", f.data)[0], now)
             return
-        if f.type == RX_CANDIDATE and len(f.data) == 36:
+        if f.type == RX_CANDIDATE and f.source == 2 and len(f.data) == 36:
             status = struct.unpack_from("<H", f.data, 16)[0]
             sensors = struct.unpack("<HHHhHHI", f.data[19:35])
-            if f.source == 1:
-                if status & 1 and status & 4:
-                    acked = struct.unpack_from("<I", f.data, 4)[0]
-                    match = bool(status & 32)
-                    stop = bool(status & 64)
-                    speed = (
-                        sensors[1]
-                        if (sensors[4] & 0x2000 and not status & 16)
-                        else None
-                    )
-                    self.rear = (acked, match, stop, speed, now)
-                    self.rear_frames += 1
-                    if match:
-                        self.rear_matches += 1
-                return
             if f.source == 2 and status & 4:
                 self.last_optical_ok = now
                 if not status & 16 and f.data[18] == 16 and max(sensors[:2]) <= 4095:
@@ -422,8 +415,8 @@ class AppState:
                 header_ok=bool(status & 1),
                 inverted=bool(status & 8),
                 prbs=bool(status & 16),
-                match=bool(status & 32) if key == "1rx" else None,
-                stop=bool(status & 64) if key == "1rx" else None,
+                match=None,
+                stop=None,
             )
         self.link_log[key].append(entry)
 

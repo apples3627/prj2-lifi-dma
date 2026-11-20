@@ -29,7 +29,7 @@ class SensorTab(QtWidgets.QWidget):
                 ("slider", "#1 슬라이드 가변저항"),
                 ("flame", "#2 BPW34 수광부 · MCP6022 TIA"),
                 ("emitter", "#1 광원 · D12 / PA6"),
-                ("rear", "#2 뒷차 ACK · 역방향 광 (#2 D7 → #1 A2)"),
+                ("rear", "#2 뒷차 브레이크 (스텝모터)"),
             )
         ):
             card = QtWidgets.QGroupBox(title)
@@ -120,22 +120,34 @@ class SensorTab(QtWidgets.QWidget):
             "\n".join(evidence) or "송신 참조 또는 광 수신 대기"
         )
 
-        rear = getattr(state, "rear", None)
-        if rear is None:
-            self.values["rear"].setText("#1이 ACK를 받기 전")
+        rs = getattr(state, "rear_state", None)
+        if rs is None:
+            self.values["rear"].setText("브레이크 상태 대기")
         else:
-            acked, match, stop, speed, seen = rear
-            line1 = f"ACK 프레임 {acked} · " + (
-                "보낸 값과 일치" if match else "보낸 값과 다름"
-            )
-            if stop:
-                line2 = "정지 요청 (뒷차 B1)"
-            elif speed is not None:
-                line2 = f"뒷차가 받은 속도 {speed}%"
+            def pct(v):
+                return "-" if v is None else f"{v / 10:.1f}%"
+
+            front, rear = rs["front_speed_x10"], rs["rear_speed_x10"]
+            kmh = "-" if rear is None else f"{rear * 0.12:.1f} km/h"
+            if rs["moving"]:
+                motion = "모터 움직임"
+            elif rs["brake_angle_x10"]:
+                motion = "브레이크 유지 (정지)"
             else:
-                line2 = "속도 프레임 아님"
-            line3 = (
-                f"일치 {getattr(state, 'rear_matches', 0)}/"
-                f"{getattr(state, 'rear_frames', 0)} · {self.age_label(now, seen)}"
+                motion = "브레이크 해제"
+            extra = [motion]
+            if rs["button_held"]:
+                extra.append("B1 누름")
+            if rs["front_stop"]:
+                extra.append("앞차 정지")
+            if not rs["link_ok"]:
+                extra.append("광 링크 끊김")
+            source = {0: "없음", 1: "B1", 2: "명령"}.get(rs["source"], str(rs["source"]))
+            self.values["rear"].setText(
+                f"앞차 속도 {pct(front)} · 뒷차 속도 {pct(rear)} ({kmh})\n"
+                f"브레이크 {rs['brake_angle_x10'] / 10:.1f}° / 목표 "
+                f"{rs['brake_target_x10'] / 10:.1f}°\n"
+                + " · ".join(extra)
+                + f" · 출처 {source}\n"
+                + self.age_label(now, rs["received_s"])
             )
-            self.values["rear"].setText(f"{line1}\n{line2}\n{line3}")

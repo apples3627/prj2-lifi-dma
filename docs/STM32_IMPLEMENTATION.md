@@ -17,25 +17,29 @@ Flash2WS, HCLK72MHz, APB1=36MHz/APB2=72MHz, ADC12MHz. HSE/PLL/ADC calibration은
 
 | 채널 | #1 | #2 | #3 |
 |---|---|---|---|
-| 1 | ADC1 scan (ADC1+ADC2 dual simultaneous, 32-bit word) | ADC1 waveform | ADC1 LDR |
+| 1 | ADC1 슬라이더 (단일 채널, 1 kS/s) | ADC1 waveform | ADC1 LDR |
 | 2 | — | — | SPI1_RX |
 | 3 | TIM3_UP→TIM3_CCR1 | — | **TIM3_UP→SPI1_DR** |
 | 4 | USART1_TX | USART1_TX | USART1_TX |
 | 5 | USART1_RX | USART1_RX | USART1_RX |
-| 6 | — | TIM1_CC3→TIM1_CCR1 (역방향 레이저) | — |
+| 6 | — | — | — |
 | 7 | — | — | — |
 
-## 역방향 광 링크 (#2 → #1)
+## 단방향 광 링크와 RX_STATUS
 
-광 링크는 양방향이다(#1 앞차, #2 뒷차). 역방향 레이저(KY-008 직결)는 #2의 D7/PA8(TIM1_CH1)이 구동하고, 수신기는 #1의 A2/PA4(BPW34 + TIA)다. #1은 PA4(ADC1)와 PA0 슬라이더(ADC2)를 ADC dual regular-simultaneous 모드로 64 kS/s 동시 샘플링한다(DMA ch1, 32-bit word, IRQ 모드에서는 ADC1->DR을 32-bit로 읽음).
+광 링크는 #1(앞차) → #2(뒷차) 단방향이다. 이전의 역방향 링크(#1 A2 수광부, #2 D7 레이저, ACK echo, 반이중 ACK 슬롯)는 제거되었다. #1은 ADC1 단일 채널로 슬라이더(A0/PA0)만 1 kS/s로 읽는다.
 
-#2 역방향 송신은 DMA ON에서 DMA1 ch6이 mid-bit 시점의 TIM1_CC3 요청으로 TIM1_CCR1을 쓴다(TIM1_UP의 ch5는 USART1_RX가 쓰므로 CC3를 사용). DMA OFF에서는 TIM1_UP 인터럽트가 대신한다. 속도는 정방향과 같고(Low/Mid/High = 1/2/4 kbit/s) 같은 35 byte NRZ 패킷(같은 부호·타이밍)을 쓴다. 헤더 flags byte(패킷 byte 7)의 bit 3(0x08)이 역방향 프레임 표시이고, 각 수신기는 자기 방향 프레임을 버린다(레이저 반사로 자기 신호를 보는 것을 막는다. PRBS payload로는 위조할 수 없다).
+RX_STATUS(0x13, 44 byte)는 이제 #2만 1초마다, 그리고 상태 코드가 바뀐 뒤 100 ms 안에 #3으로 보낸다. ack_mismatch / ack_timeouts / tx_frames 필드는 항상 0이고 코드 5, 8은 더 이상 만들어지지 않는다. 코드 표는 [WEB_CONTROL.md](WEB_CONTROL.md)를 따른다.
 
-#2(정방향 수신기)와 #1(ACK 수신기)는 1초마다, 그리고 상태 코드가 바뀐 뒤 100 ms 안에 RX_STATUS(0x13, 44 byte)를 #3으로 보낸다. 오류 코드 0~8, 카운터, contrast/level/peak는 [WEB_CONTROL.md](WEB_CONTROL.md)의 "수신 에러 코드"를 따른다. #2는 보낸 ACK echo도 source 2 TX_REFERENCE(22 byte)로 알려 송수신 데이터 화면에 쓴다.
+## 뒷차 브레이크 (#2 스텝모터)
 
-역방향 프레임은 ACK(echo)다. #2는 CRC·헤더가 맞는 정방향 프레임을 받을 때마다 받은 payload 16 byte를 그대로 담고, 패킷 헤더 seq를 그 정방향 프레임의 광 seq로 한 역방향 프레임을 보낸다. 레이저가 아직 전송 중이면 가장 최근 echo 하나만 남긴다. 정방향 프레임이 없으면 ACK도 없고(keep-alive 없음), 모드/속도 변경 이전(old epoch) payload는 echo하지 않는다. 헤더 flags byte의 bit 4(0x10)는 #2 파란 B1 버튼으로 토글되는 뒷차 정지 요청이며, 새 정방향 프레임 없이 누르면 마지막 echo를 다시 보내 #1이 알게 한다. #1(속도 빌드)은 최근 보낸 payload 8개를 seq별로 보관하고 ACK와 비교한다. 복조한 ACK는 source 1인 RX_CANDIDATE(0x11, 36 byte, 레이아웃 동일, optical_seq = ACK된 정방향 seq)로 #3에 보내고, #3은 변경 없이 Uno/PC/웹으로 전달하며 BER에는 쓰지 않는다(BER는 #1→#2 그대로). status 비트: 0 header ok, 1 aligned, 2 CRC ok, 3 반전 극성, 4 PRBS 시험, **5 echo가 #1이 그 seq로 보낸 값과 일치**, **6 뒷차 정지 요청**. 속도 프레임의 echo payload는 정방향 속도 payload다: [0..1] 슬라이더 ADC(STOP 중 0), [2..3] 속도 %, [8..9] flags(bit13 0x2000 속도 프레임, bit14 0x4000 앞차 STOP). PRBS 시험 프레임은 PRBS byte를 echo한다.
+#2는 스텝모터 브레이크를 갖는다(배선은 [WIRING.md](WIRING.md) 6.4). SBD-KH56KM2-901(1.8°/step)을 드라이버 IN1~IN4(D4/PB5, D5/PB4, D6/PB10, D7/PA8)로 half-step 시퀀스(0.9°/half-step) 구동한다. 부팅 시 네 핀은 LOW이고, 브레이크가 걸려 있는 동안 코일을 켜 둔 채 유지하며 완전히 풀리면 끈다. 홈 센서가 없으므로 전원을 켤 때 브레이크는 기계적으로 풀린 위치여야 한다. PB4는 JTAG를 끄고 SWD만 쓰므로 GPIO로 쓸 수 있다.
 
-**반이중(half duplex) 시간 배분**: 두 레이저가 동시에 켜지면 각 수신기가 자기 레이저 빛(반사·전기적 결합)을 함께 받아 프레임이 깨진다. 그래서 #1은 프레임을 보낸 뒤 ACK 슬롯(자기 프레임 + #2 복조 지연 + echo 프레임 + 100 ms = 2×프레임 시간 + 100 ms, Low 약 676 ms) 동안 다음 프레임을 보내지 않고, 일치하는 ACK가 오면 5 ms 뒤 바로 채널을 연다. 속도 변경 후 300 ms 확인 프레임과 PRBS 연속 송신도 이 규칙을 따른다(PRBS 시험의 초당 프레임 수는 약 절반이 된다).
+- 행정: 0~90° = 0~100 half-step.
+- 뒷차 속도 = 광으로 받은 앞차 속도 × (1 − 각도/90°). 앞차는 영향이 없고, 브레이크를 풀면 뒷차 속도는 앞차 속도로 돌아온다.
+- #2 B1: 300 ms보다 길게 누르면 누르는 동안 25 ms/half-step으로 조여지고(90°까지 2.5초) 놓은 자리에 머문다. 짧게 누르면 0°로 해제한다.
+- 웹/PC 명령 CONTROL opcode 11 SET_BRAKE(value 0~1000, 0.1 %, 1000 = 90°)는 4 ms/half-step으로 움직인다. 해상도는 1000 → 100 half-step이므로 1 % 약 0.9°다. #3이 #2로 중계하고 바로 ACK APPLIED를 돌려보낸다(epoch 변화·정지 없음). 1000 초과 값은 무시된다.
+- REAR_STATE(0x14, 16 byte)를 #2가 브레이크 이동 중(또는 방금 바뀐 뒤) 100 ms마다, 그 외에는 1초마다 보내며 #3이 그대로 전달한다. 레이아웃은 [WEB_CONTROL.md](WEB_CONTROL.md) 참조.
 
 #3↔#1은 USART3(PB10/PB11)을 사용한다. DMA1 채널 2/3을 SPI 경로에 할당하므로 #3의 USART3은 DMA ON/OFF 두 모드에서 인터럽트로 처리한다. 두 모드 비교에서 이 링크의 처리 방식은 동일하다.
 

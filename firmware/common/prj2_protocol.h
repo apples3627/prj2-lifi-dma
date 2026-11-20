@@ -12,7 +12,8 @@ enum {
     P2_TX_REFERENCE = 0x10,
     P2_RX_CANDIDATE = 0x11,
     P2_TX_DONE = 0x12,
-    P2_RX_STATUS = 0x13, /* receiver error/status report, #1 and #2 */
+    P2_RX_STATUS = 0x13, /* #2 receiver error/status report */
+    P2_REAR_STATE = 0x14, /* #2 brake angle and rear-car speed */
     P2_WAVE = 0x20,
     P2_FFT = 0x21,
     P2_METRICS = 0x30,
@@ -31,7 +32,9 @@ enum {
     P2_DIAGNOSTIC = 6,
     P2_GET_STATUS = 7,
     P2_START = 8,
-    P2_STOP = 9
+    P2_STOP = 9,
+    /* 10 is #3 -> PC (button: start/cancel experiment). */
+    P2_SET_BRAKE = 11 /* target_epoch field = brake 0..1000 (0.1 %), no epoch change */
 };
 enum { P2_ACK_PENDING = 0, P2_ACK_APPLIED = 1, P2_ACK_FAILED = 2 };
 enum { P2_F_DMA = 1, P2_F_DIAG = 2, P2_F_INVALID = 4 };

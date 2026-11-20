@@ -14,6 +14,7 @@ TX_REFERENCE = 0x10
 RX_CANDIDATE = 0x11
 TX_DONE = 0x12
 RX_STATUS = 0x13
+REAR_STATE = 0x14
 WAVE = 0x20
 FFT = 0x21
 METRICS = 0x30
@@ -29,6 +30,7 @@ CALIBRATE = 4
 SET_TEST = 5
 DIAGNOSTIC = 6
 GET_STATUS = 7
+SET_BRAKE = 11
 START = 8
 STOP = 9
 ACK_PENDING = 0
@@ -41,10 +43,8 @@ RX_ERROR_TEXT = {
     2: "빛은 있으나 프레임 없음 (3.5초)",
     3: "체크섬(CRC) 오류",
     4: "헤더 불일치 (run/epoch/속도)",
-    5: "ACK 내용 불일치",
     6: "수광 포화 (ADC 최대)",
     7: "극성 반전 수신",
-    8: "ACK 시간 초과 (1.5초)",
 }
 
 
@@ -288,4 +288,25 @@ def parse_rx_status(data: bytes) -> dict:
         contrast=contrast,
         level=level,
         peak=peak,
+    )
+
+
+def parse_rear_state(data: bytes) -> dict:
+    """REAR_STATE (0x14) payload from #2, 16 bytes little-endian."""
+    if len(data) != 16:
+        raise ValueError("REAR_STATE payload length invalid")
+    rid, front, angle, target, rear, flags, src, seq = struct.unpack("<IHHHHBBH", data)
+    none = lambda v: None if v == 0xFFFF else v
+    return dict(
+        report_id=rid,
+        front_speed_x10=none(front),
+        brake_angle_x10=angle,
+        brake_target_x10=target,
+        rear_speed_x10=none(rear),
+        link_ok=bool(flags & 1),
+        moving=bool(flags & 2),
+        front_stop=bool(flags & 4),
+        button_held=bool(flags & 8),
+        source=src,
+        forward_seq=seq,
     )

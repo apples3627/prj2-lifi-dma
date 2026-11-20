@@ -3,8 +3,8 @@
 #include <stdbool.h>
 
 #if NODE == 1
-static const uint8_t channels[] = {0, 4}; /* A0 slider, A2 BPW34 TIA */
-static const char columns[] = "ms,slider,pd_ao,pa6\r\n";
+static const uint8_t channels[] = {0}; /* A0 slider */
+static const char columns[] = "ms,slider,pa6\r\n";
 #elif NODE == 2
 static const uint8_t channels[] = {0};
 static const char columns[] = "ms,pd_ao,min,max,span,samples\r\n";
@@ -116,7 +116,6 @@ static void init(void) {
     GPIOA->BRR = (1u << 5) | (1u << 6);
     GPIOA->CRL = (GPIOA->CRL & ~((15u << 20) | (15u << 24))) |
                  (2u << 20) | (2u << 24);
-    GPIOA->CRL &= ~(15u << 16); /* PA4 (A2) analog */
     GPIOC->BSRR = 1u << 13;
     GPIOC->CRH = (GPIOC->CRH & ~(15u << 20)) | (8u << 20); /* B1 pull-up. */
 #endif

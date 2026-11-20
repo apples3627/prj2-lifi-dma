@@ -15,10 +15,11 @@
 
 ## 기능
 
-- #1: 슬라이드 가변저항 속도 입력(`sh scripts/flash_stm32.sh 1`, 변화 시 송신 + 300ms 확인 + 1초 keep-alive, 5V 구동·10kΩ/15kΩ 분압, B1 정지), GPIO에 직결한 레이저 NRZ OOK 광 송신(PN9 whitening), 원본 기준 데이터 전달.
+- #1: 슬라이드 가변저항 속도 입력(`sh scripts/flash_stm32.sh 1`, A0/PA0 1 kS/s, 변화 시 송신 + 300ms 확인 + 1초 keep-alive, 5V 구동·10kΩ/15kΩ 분압, B1 정지), GPIO에 직결한 레이저 NRZ OOK 광 송신(PN9 whitening), 원본 기준 데이터 전달.
 - #2: BPW34 포토다이오드 + MCP6022 TIA 수광부, 타이머 기반64 kS/s ADC, DMA circular 또는 EOC IRQ, 주변광 보상 NRZ 복조(PN9 de-whitening)·CRC, 연속256점 파형 snapshot.
-- 양방향 광 링크: 정방향 #1 D12 레이저 → #2 A0 BPW34, 역방향 #2 D7(KY-008 직결) → #1 A2 BPW34 TIA(속도 빌드). 뒷차가 받은 정방향 payload를 그대로 되돌려 보내는 ACK(echo)로 앞차가 일치 여부를 확인하고(B1 정지 요청 포함), 대시보드 센서 탭에 표시. #2 레이저는 D7에 연결(D12는 진단 펄스 핀).
-- 수신 상태: #1(ACK)·#2(정방향) 수신기가 RX_STATUS(0x13)로 에러 코드·카운터를 보고하고, 대시보드 "송수신 데이터" 탭과 `web/link-monitor.js`가 송수신 프레임과 함께 표시.
+- 단방향 광 링크: #1 D12 레이저 → #2 A0 BPW34 TIA. 역방향(ACK) 링크는 제거됨. #2 D12는 64 kHz 진단 펄스이므로 부하를 연결하지 않는다.
+- 뒷차 브레이크: #2에 스텝모터(SBD-KH56KM2-901, D4~D7 → 드라이버 IN1~IN4, half-step, 0~90°). 뒷차 속도 = 앞차 속도 × (1 − 각도/90°). #2 B1 길게 = 조임, 짧게 = 해제. 웹 명령 SET_BRAKE(opcode 11)와 상태 프레임 REAR_STATE(0x14). 배선은 [WIRING.md](docs/WIRING.md) 6.4.
+- 수신 상태: #2 수신기가 RX_STATUS(0x13)로 에러 코드·카운터를 보고하고, 대시보드 "송수신 데이터" 탭과 `web/link-monitor.js`가 #1 송신·#2 수신 프레임과 함께 표시.
 - #3: UART 두 링크 통합, 원본/수신 BER·프레임 누락, Q15 FFT256, OOK SNR 추정, 주변광 ADC,3단계 적응형 속도.
 - Uno: SPI slave와 PC 전용 USART0 500 kbaud 사이의 비차단 링버퍼 브릿지.
 - PC: 파형·FFT·BER·CPU·손실 표시, 모드/속도/적응 제어, 시작 시 자동 ABBA/BAAB 비교와 CSV/JSON/PNG/HTML 저장.

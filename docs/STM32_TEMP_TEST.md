@@ -20,7 +20,7 @@ screen /dev/cu.usbmodemXXXX 115200
 
 | 보드 | 배선과 동작 | UART 출력 |
 |---|---|---|
-| #1 슬라이더 | `슬라이드 가변저항 출력 → A0`(5V 구동, 10kΩ/15kΩ 분압), `BPW34 TIA 출력 → A2`. 슬라이더를 움직이고 A2 수광부에 빛을 비춘다. | `ms,slider,pd_ao,pa6`: `slider`는 A0 ADC 원시값, `pd_ao`는 A2 BPW34 TIA ADC 원시값, `pa6`은 레이저 제어 핀 출력 상태. |
+| #1 슬라이더 | `슬라이드 가변저항 출력 → A0`(5V 구동, 10kΩ/15kΩ 분압). 슬라이더를 움직인다. | `ms,slider,pa6`: `slider`는 A0 ADC 원시값, `pa6`은 레이저 제어 핀 출력 상태. |
 | #2 BPW34 | MCP6022 1번 핀(U1A OUT) → A0, GND 공통([WIRING 6.2절](WIRING.md#62-2-bpw34-수광부-mcp6022-tia)). 수광부를 가렸다가 레이저를 비춘다. | `pd_ao`와 최근 약 100ms의 `min`, `max`, `span`, `samples`. 어두울 때 0~30, 레이저 ON에서 1900~3500이 목표다. 4095 부근에 고정되면 Rf를 낮춘다. |
 | #3 조도 | `AO → A0`, GND 공통. 센서를 가렸다가 빛을 비춘다. AO 전압은 0~3.3V로 유지한다. | `light_ao`와 최근 약 100ms의 `min`, `max`, `span`, `samples`. |
 
