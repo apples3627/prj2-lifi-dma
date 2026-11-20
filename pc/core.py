@@ -297,6 +297,7 @@ class AppState:
         self.speed = None
         self.rear = None
         self.rear_frames = 0
+        self.rear_matches = 0
         self.received_message = None
         self.drawing_frames = deque(maxlen=128)
         self.wave = None
@@ -345,14 +346,18 @@ class AppState:
             sensors = struct.unpack("<HHHhHHI", f.data[19:35])
             if f.source == 1:
                 if status & 1 and status & 4:
-                    self.rear = (
-                        sensors[1],
-                        None if sensors[0] == 0xFFFF else sensors[0],
-                        sensors[2],
-                        sensors[5],
-                        now,
+                    acked = struct.unpack_from("<I", f.data, 4)[0]
+                    match = bool(status & 32)
+                    stop = bool(status & 64)
+                    speed = (
+                        sensors[1]
+                        if (sensors[4] & 0x2000 and not status & 16)
+                        else None
                     )
+                    self.rear = (acked, match, stop, speed, now)
                     self.rear_frames += 1
+                    if match:
+                        self.rear_matches += 1
                 return
             if f.source == 2 and status & 4:
                 self.last_optical_ok = now

@@ -28,7 +28,7 @@ python -m pc.dashboard --port /dev/cu.usbmodemXXXX --baud 500000 --no-auto
 
 #### 뒷차 상태(역방향 광)
 
-#2의 D7에서 #1의 A2로 가는 역방향 광 링크로 뒷차가 상태를 알린다. #2의 파란 B1 버튼을 누르면 "정지 요청"이 토글된다. 센서 탭의 "#2 뒷차 상태 · 역방향 광 (D7 → #1 A2)" 카드에 상태(주행 중/앞차 신호 끊김/정지 요청), 뒷차가 받은 속도, 역방향 프레임 번호와 경과 시간이 표시된다. 업로드는 #1 `TX_ON_INPUT=speed sh scripts/flash_stm32.sh 1`, #2 `sh scripts/flash_stm32.sh 2`, #3 `sh scripts/flash_stm32.sh 3`이다. 이 기능은 #1 속도 빌드에서만 동작한다.
+#2의 D7에서 #1의 A2로 가는 역방향 광 링크로 뒷차가 ACK를 돌려보낸다. #2는 CRC가 맞는 정방향 프레임마다 받은 payload를 그대로 되돌려 보내고, #1은 보낸 값과 비교한다. #2의 파란 B1 버튼은 "정지 요청"을 토글한다. 센서 탭의 "#2 뒷차 ACK · 역방향 광 (#2 D7 → #1 A2)" 카드에 ACK 프레임 번호와 일치 여부, 정지 요청 또는 뒷차가 받은 속도, 일치 횟수/ACK 수(일치 비율), 경과 시간이 표시된다. 정방향 프레임이 없으면 ACK도 없다. **주의:** #2의 D12(PA6)는 레이저 출력이 아니라 64 kHz 약 3 % 듀티의 진단 펄스(PA6→PB7 지터 점퍼용)를 낸다. 레이저를 #2 D12에 달면 항상 희미하게 켜져 있고 데이터가 없어 #1이 아무것도 받지 못한다. 반드시 D7에 연결하고, 최대 밝기는 5V 전원 + 2N7000 스위칭으로 얻는다([WIRING.md](WIRING.md) 6.3). 업로드는 #1 `TX_ON_INPUT=speed sh scripts/flash_stm32.sh 1`, #2 `sh scripts/flash_stm32.sh 2`, #3 `sh scripts/flash_stm32.sh 3`이다. 이 기능은 #1 속도 빌드에서만 동작한다.
 
 #### 웹 시뮬레이터(Little Highway)
 

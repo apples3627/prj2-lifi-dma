@@ -128,20 +128,34 @@ fragment 1 (payload 88B), #3(node 3)의 BER 값. epoch 시작부터 누적이다
 
 BER = error_bits / compared_bits. node 3 fragment 0의 flags bit3이 켜져 있을 때만 유효하다.
 
-## 역방향 프레임 (뒷차 상태)
+## 역방향 프레임 (뒷차 ACK)
 
-광 링크는 양방향이다. #1(앞차) 속도 빌드가 #2(뒷차)의 역방향 광 프레임을 복조해 **source 1**인 RX_CANDIDATE(type 0x11, 36 byte)로 보낸다. #3이 Uno/PC/웹으로 그대로 전달한다. 레이아웃은 #2의 RX_CANDIDATE와 같다: candidate_id, optical_seq, start, chip_q16, status u16(bit0 header ok, bit2 CRC ok, bit3 inverted, bit4 PRBS), len = 16, payload[16](offset 19), crc8. 웹 페이지는 status의 bit0과 bit2가 모두 켜진 프레임만 뒷차 상태로 쓴다.
+광 링크는 양방향이다. #1(앞차) 속도 빌드가 #2(뒷차)의 역방향 광 프레임(ACK)을 복조해 **source 1**인 RX_CANDIDATE(type 0x11, 36 byte)로 보낸다. #3이 Uno/PC/웹으로 그대로 전달한다. 레이아웃은 이전과 같다: candidate_id u32 @0, optical_seq u32 @4(= ACK된 정방향 seq), start @8, chip_q16 @12, status u16 @16, len = 16 @18, payload[16] @19, crc8 @35.
 
-| payload offset | 크기 | 내용 |
-|---|---|---|
-| 0..1 | u16 | 뒷차가 마지막으로 받은 정방향 속도 %(0xFFFF = 없음/링크 끊김) |
-| 2..3 | u16 | 상태 코드: 1 = 주행 중·앞차 신호 수신, 2 = 앞차 신호 끊김(3.5초간 CRC 통과 정방향 프레임 없음), 3 = 정지 요청(#2 파란 B1 버튼 토글) |
-| 4..5 | u16 | 마지막 정방향 광 seq 하위 16 bit |
-| 6..9 | - | 0 |
-| 10..11 | u16 | 역방향 seq |
-| 12..15 | u32 | #2 ms |
+역방향 프레임은 뒷차가 받은 정방향 payload를 **그대로 되돌려 보낸 echo**다. #2는 CRC·헤더가 맞는 정방향 프레임마다 ACK를 보내며, 정방향 프레임이 없으면 ACK도 없다(keep-alive 없음). 모드/속도 변경 이전 payload는 echo하지 않는다.
 
-뒷차 상태 프레임은 상태가 바뀔 때, 300 ms 뒤, 이후 1초마다 온다. 뒷차 속도·BER 로직은 계속 `source === 2`만 걸러서 써야 한다. source 1 프레임을 섞으면 안 된다(BER는 #1→#2 방향이다). `pc/core.py`의 `AppState.rear`가 기준 구현이다.
+| status 비트 | 의미 |
+|---|---|
+| 0 | header ok |
+| 1 | aligned |
+| 2 | CRC ok |
+| 3 | 반전 극성 |
+| 4 | PRBS 시험 모드 |
+| 5 | echo가 #1이 그 seq로 보낸 payload와 일치 |
+| 6 | 뒷차 정지 요청(#2 파란 B1 버튼 토글) |
+
+속도 프레임의 echo payload(앞차 속도 payload와 같음): payload[0..1] 슬라이더 ADC(앞차 STOP 중 0), [2..3] 속도 %, [8..9] flags(bit13 0x2000 속도 프레임, bit14 0x4000 앞차 STOP). PRBS 시험 프레임은 PRBS byte를 echo한다. 뒷차 속도·BER 로직은 계속 `source === 2`만 걸러서 써야 하며 source 1 프레임을 섞으면 안 된다(BER는 #1→#2 방향이다). `pc/core.py`의 `AppState.rear`가 기준 구현이다.
+
+### 웹 개발자용 변경 안내
+
+source 1 프레임은 이제 상태 보고가 아니라 echo다. 사이트는 더 이상 payload[2..3]이 상태 코드 1/2/3이라고 기대하면 안 된다(현재 사이트는 payload[0..1] > 100이거나 payload[2..3] ∉ {1,2,3}인 프레임을 버리므로 새 ACK가 전부 거부된다). 대신 다음을 표시한다.
+
+- ACK seq: `optical_seq`(@4).
+- 일치 여부: status bit 5.
+- 뒷차 정지 요청: status bit 6.
+- 속도 프레임(payload flags bit13, 즉 payload[8..9] & 0x2000, 그리고 status bit4 PRBS 아님)이면 payload bytes 2..3의 echo된 속도 %.
+- 링크 생존: 앞차가 송신 중일 때 최근 3.5초 안에 ACK가 있으면 "연결됨". 이전의 상태 코드 기반 판정은 쓰지 않는다.
+- 필터: status bit0과 bit2가 모두 켜진 source 1 프레임만 사용한다.
 
 ## 5. 관련 파일
 

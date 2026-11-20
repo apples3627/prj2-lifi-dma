@@ -116,6 +116,25 @@ static void credit(unsigned link, uint8_t type, uint32_t seq) {
 
 #if NODE == 1
 static uint8_t tx_packet[35], tx_payload[16];
+#ifdef P2_DUAL_RX
+/* Recently sent payloads, to check the rear car's echo (ACK). */
+#define SENT_HISTORY 8u
+typedef struct {
+    uint32_t seq;
+    uint8_t payload[16];
+    bool valid;
+} sent_frame_t;
+static sent_frame_t sent[SENT_HISTORY];
+static bool sent_match(uint32_t seq, const uint8_t *payload) {
+    const sent_frame_t *e = &sent[seq % SENT_HISTORY];
+    if (!e->valid || e->seq != seq)
+        return false;
+    for (unsigned i = 0; i < 16; i++)
+        if (e->payload[i] != payload[i])
+            return false;
+    return true;
+}
+#endif
 static uint32_t optical_seq;
 static bool was_emitting;
 static int16_t encoder_count;
@@ -343,6 +362,12 @@ static void tx_poll(void) {
 #ifndef PRJ2_TX_DRAW
     make_reference();
 #endif
+#ifdef P2_DUAL_RX
+    sent[optical_seq % SENT_HISTORY].seq = optical_seq;
+    sent[optical_seq % SENT_HISTORY].valid = true;
+    for (unsigned i = 0; i < 16; i++)
+        sent[optical_seq % SENT_HISTORY].payload[i] = tx_payload[i];
+#endif
     optical_start(tx_packet, rate_id);
     was_emitting = true;
 }
@@ -355,14 +380,15 @@ static void tx_poll(void) {
 enum { OPTICAL_REVERSE = 8u };
 static p2_demod_t demod;
 static uint32_t candidate_id;
+/* Packet flag bit 4 on a reverse frame: B1 on #2 latched a stop request. */
+enum { OPTICAL_REAR_STOP = 16u };
 #if NODE == 2
-/* Rear car status (#2 -> #1 over the D7 laser). */
-enum { REAR_DRIVING = 1, REAR_LINK_LOST = 2, REAR_STOP_REQUEST = 3 };
-enum { REAR_LINK_TIMEOUT_MS = 3500u, REAR_REPEAT_MS = 300u, REAR_KEEPALIVE_MS = 1000u };
-static uint32_t forward_ok_at, forward_seq, rear_seq, rear_sent_at, rear_button_changed;
-static uint16_t forward_speed = 0xffffu;
-static bool forward_seen, rear_stop, rear_repeat, rear_button_raw, rear_button_stable;
-static uint8_t rear_sent_status = 0xff, rear_packet[35], rear_payload[16];
+/* Rear car ACK (#2 -> #1 over the D7 laser): every CRC-valid forward frame
+ * is echoed back with its 16-byte payload unchanged and the forward optical
+ * seq in the packet header. Only the newest one waits while the laser is busy. */
+static uint32_t ack_seq, rear_button_changed;
+static bool ack_pending, ack_have, rear_stop, rear_button_raw, rear_button_stable;
+static uint8_t rear_packet[35], ack_payload[16];
 #endif
 #endif
 #if NODE == 2
@@ -394,6 +420,14 @@ static void demodulated(const uint8_t *body, uint32_t start, uint8_t spc, bool i
                   p2_u16(body + 4) == epoch && body[10] == rate_id;
     uint16_t status = (header ? 1 : 0) | 2u | (prj2_crc8(body, 28) == body[28] ? 4u : 0) |
                       (inverse ? 8u : 0) | (test_pattern ? 16u : 0);
+#ifdef P2_DUAL_RX
+    /* bit5: the echoed payload equals what #1 sent with that seq;
+     * bit6: the rear car's B1 stop request is latched. */
+    if (sent_match(p2_u32(body + 6), body + 12))
+        status |= 32u;
+    if (body[1] & OPTICAL_REAR_STOP)
+        status |= 64u;
+#endif
     p2_put16(f.data + 16, status);
     f.data[18] = 16;
     for (unsigned i = 0; i < 16; i++)
@@ -402,19 +436,18 @@ static void demodulated(const uint8_t *body, uint32_t start, uint8_t spc, bool i
     upstream(&f);
 #if NODE == 2
     if (header && (status & 4u)) {
-        forward_ok_at = board_ms;
-        forward_seen = true;
-        forward_seq = p2_u32(body + 6);
-        /* Speed frames carry flag bit 13 in payload bytes 8..9, speed % in 2..3. */
-        if (!(body[1] & 2u) && (p2_u16(body + 12 + 8) & (1u << 13)))
-            forward_speed = p2_u16(body + 12 + 2);
+        for (unsigned i = 0; i < 16; i++)
+            ack_payload[i] = body[12 + i];
+        ack_seq = p2_u32(body + 6);
+        ack_pending = ack_have = true;
     }
 #endif
 }
 #endif
 #if NODE == 2
-/* B1 toggles a stop request; status goes out on change, 300 ms later, then
- * every second, like the front car's speed frames. */
+/* Echo the newest received forward payload as soon as the laser is free.
+ * B1 toggles a stop request, carried in the packet flags; a toggle with no
+ * new forward frame re-sends the last echo so #1 learns about it. */
 static void rear_poll(void) {
     bool raw = !(GPIOC->IDR & (1u << 13));
     if (raw != rear_button_raw) {
@@ -423,33 +456,19 @@ static void rear_poll(void) {
     }
     if (board_ms - rear_button_changed >= 25u && raw != rear_button_stable) {
         rear_button_stable = raw;
-        if (raw)
+        if (raw) {
             rear_stop = !rear_stop;
+            ack_pending = ack_have;
+        }
     }
-    if (paused || command_pending || optical_busy())
+    if (!ack_pending || paused || command_pending || optical_busy())
         return;
-    bool link = forward_seen && board_ms - forward_ok_at < REAR_LINK_TIMEOUT_MS;
-    uint8_t status = rear_stop ? REAR_STOP_REQUEST : link ? REAR_DRIVING : REAR_LINK_LOST;
-    bool changed = status != rear_sent_status;
-    uint32_t wait = rear_repeat ? REAR_REPEAT_MS : REAR_KEEPALIVE_MS;
-    if (!changed && board_ms - rear_sent_at < wait)
-        return;
-    rear_repeat = changed;
-    rear_sent_at = board_ms;
-    rear_sent_status = status;
-    /* [0..1] last received speed % (0xFFFF none), [2..3] status,
-     * [4..5] last forward optical seq, [10..11] reverse seq, [12..15] ms. */
-    p2_put16(rear_payload, link ? forward_speed : 0xffffu);
-    p2_put16(rear_payload + 2, status);
-    p2_put16(rear_payload + 4, (uint16_t)forward_seq);
-    p2_put16(rear_payload + 6, 0);
-    p2_put16(rear_payload + 8, 0);
-    p2_put16(rear_payload + 10, (uint16_t)rear_seq);
-    p2_put32(rear_payload + 12, board_ms);
-    p2_optical_packet(rear_packet, run_id, epoch, rear_seq, rate_id,
-                      (board_mode ? 1u : 0) | (amc ? 4u : 0) | OPTICAL_REVERSE, rear_payload);
+    ack_pending = false;
+    p2_optical_packet(rear_packet, run_id, epoch, ack_seq, rate_id,
+                      (board_mode ? 1u : 0) | (amc ? 4u : 0) | OPTICAL_REVERSE |
+                          (rear_stop ? OPTICAL_REAR_STOP : 0),
+                      ack_payload);
     optical_start(rear_packet, rate_id);
-    rear_seq++;
 }
 static void wave_poll(void) {
     if (paused || command_pending || !wave_active)
@@ -636,6 +655,10 @@ static void reset_epoch(void) {
 #if NODE == 1
     was_emitting = false;
     optical_seq = 0;
+#ifdef P2_DUAL_RX
+    for (unsigned i = 0; i < SENT_HISTORY; i++)
+        sent[i].valid = false;
+#endif
 #ifdef PRJ2_TX_ON_INPUT
     pending_buttons = 0;
 #endif
@@ -647,7 +670,7 @@ static void reset_epoch(void) {
 #endif
 #elif NODE == 2
     p2_demod_init(&demod, rate_id);
-    rear_sent_status = 0xff; /* resend status in the new epoch */
+    ack_pending = ack_have = false; /* old-epoch payloads are not echoed */
     wave_active = wave_wait = false;
     wave_id = 0;
     scope_time = board_ms;

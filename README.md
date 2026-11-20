@@ -17,7 +17,7 @@
 
 - #1: 슬라이드 가변저항 속도 입력(`TX_ON_INPUT=speed`, 변화 시 송신 + 300ms 확인 + 1초 keep-alive, 5V 구동·10kΩ/15kΩ 분압, B1 정지)/온도 ADC scan, encoder 입력, 2N7000으로 구동하는 레이저 NRZ OOK 광 송신(PN9 whitening), 원본 기준 데이터 전달.
 - #2: BPW34 포토다이오드 + MCP6022 TIA 수광부, 타이머 기반64 kS/s ADC, DMA circular 또는 EOC IRQ, 주변광 보상 NRZ 복조(PN9 de-whitening)·CRC, 연속256점 파형 snapshot.
-- 양방향 광 링크: 정방향 #1 D12 레이저 → #2 A0 BPW34, 역방향 #2 D7(KY-008 + 2N7000) → #1 A2 BPW34 TIA(속도 빌드). 뒷차가 상태(주행/신호 끊김/B1 정지 요청)와 받은 속도를 앞차로 되돌려 보내고 대시보드 센서 탭에 표시.
+- 양방향 광 링크: 정방향 #1 D12 레이저 → #2 A0 BPW34, 역방향 #2 D7(KY-008 + 2N7000) → #1 A2 BPW34 TIA(속도 빌드). 뒷차가 받은 정방향 payload를 그대로 되돌려 보내는 ACK(echo)로 앞차가 일치 여부를 확인하고(B1 정지 요청 포함), 대시보드 센서 탭에 표시. #2 레이저는 D7에 연결(D12는 진단 펄스 핀).
 - #3: UART 두 링크 통합, 원본/수신 BER·프레임 누락, Q15 FFT256, OOK SNR 추정, 주변광 ADC,3단계 적응형 속도.
 - Uno: SPI slave와 PC 전용 USART0 500 kbaud 사이의 비차단 링버퍼 브릿지.
 - PC: 파형·FFT·BER·CPU·손실 표시, 모드/속도/적응 제어, 시작 시 자동 ABBA/BAAB 비교와 CSV/JSON/PNG/HTML 저장.
