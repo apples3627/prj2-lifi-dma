@@ -4,6 +4,13 @@
 #include "stm32f103_probe.h"
 #include "stm32f1xx.h"
 #define ADC_COUNT 512u
+/* Two-way speed build: #1 also receives the rear car's laser on PA4 (A2).
+ * ADC1 (PA4, receiver) and ADC2 (PA0, slider) run in regular simultaneous
+ * mode at 64 kS/s; adc_half() returns PA4 and leaves the PA0 sum here. */
+#if NODE == 1 && defined(PRJ2_TX_SPEED)
+#define P2_DUAL_RX 1
+extern uint32_t adc_aux_sum;
+#endif
 #define UART_QUEUE 8u
 extern volatile uint32_t board_ms, adc_irq_total, adc_consumed, adc_overwrite, dma_errors,
     uart_errors, protocol_errors, transport_gaps;

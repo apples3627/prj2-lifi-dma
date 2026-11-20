@@ -17,13 +17,21 @@ Flash2WS, HCLK72MHz, APB1=36MHz/APB2=72MHz, ADC12MHz. HSE/PLL/ADC calibration은
 
 | 채널 | #1 | #2 | #3 |
 |---|---|---|---|
-| 1 | ADC1 scan | ADC1 waveform | ADC1 LDR |
+| 1 | ADC1 scan (속도 빌드: ADC1+ADC2 dual simultaneous, 32-bit word) | ADC1 waveform | ADC1 LDR |
 | 2 | — | — | SPI1_RX |
 | 3 | TIM3_UP→TIM3_CCR1 | — | **TIM3_UP→SPI1_DR** |
 | 4 | USART1_TX | USART1_TX | USART1_TX |
 | 5 | USART1_RX | USART1_RX | USART1_RX |
-| 6 | — | — | — |
+| 6 | — | TIM1_CC3→TIM1_CCR1 (역방향 레이저) | — |
 | 7 | — | — | — |
+
+## 역방향 광 링크 (#2 → #1)
+
+광 링크는 양방향이다(#1 앞차, #2 뒷차). 역방향 레이저(KY-008 + 2N7000)는 #2의 D7/PA8(TIM1_CH1)이 구동하고, 수신기는 #1의 A2/PA4(BPW34 + TIA)다. 수신기는 #1 속도 빌드(`TX_ON_INPUT=speed`)에만 있다. 이 빌드에서 #1은 PA4(ADC1)와 PA0 슬라이더(ADC2)를 ADC dual regular-simultaneous 모드로 64 kS/s 동시 샘플링한다(DMA ch1, 32-bit word, IRQ 모드에서는 ADC1->DR을 32-bit로 읽음). PA1과 PC0(온도)은 이 빌드에서 샘플링하지 않고 0으로 전송한다.
+
+#2 역방향 송신은 DMA ON에서 DMA1 ch6이 mid-chip 시점의 TIM1_CC3 요청으로 TIM1_CCR1을 쓴다(TIM1_UP의 ch5는 USART1_RX가 쓰므로 CC3를 사용). DMA OFF에서는 TIM1_UP 인터럽트가 대신한다. 속도는 정방향과 같고(Low/Mid/High = 2/4/8 kchip/s) 같은 35 byte Manchester 패킷을 쓴다. 헤더 flags byte(패킷 byte 7)의 bit 3(0x08)이 역방향 프레임 표시이고, 각 수신기는 자기 방향 프레임을 버린다(레이저 반사로 자기 신호를 보는 것을 막는다. PRBS payload로는 위조할 수 없다).
+
+뒷차 상태 프레임은 상태가 바뀔 때, 300 ms 뒤 한 번 더, 이후 1초마다(keep-alive) 보낸다. payload 16 byte(little-endian u16, 별도 표기 제외): [0..1] 마지막으로 받은 정방향 속도 %(0xFFFF = 없음/링크 끊김), [2..3] 상태 코드(1 = 주행 중·앞차 신호 수신, 2 = 앞차 신호 끊김(3.5초간 CRC 통과 정방향 프레임 없음), 3 = 정지 요청 — #2의 파란 B1 버튼으로 토글), [4..5] 마지막 정방향 광 seq 하위 16 bit, [6..9] 0, [10..11] 역방향 seq, [12..15] u32 #2 ms. #1이 이를 복조해 source 1인 RX_CANDIDATE(0x11)로 #3에 보내고, #3은 변경 없이 Uno/PC/웹으로 전달하며 BER에는 쓰지 않는다(BER는 #1→#2 그대로).
 
 #3↔#1은 USART3(PB10/PB11)을 사용한다. DMA1 채널 2/3을 SPI 경로에 할당하므로 #3의 USART3은 DMA ON/OFF 두 모드에서 인터럽트로 처리한다. 두 모드 비교에서 이 링크의 처리 방식은 동일하다.
 

@@ -29,6 +29,7 @@ class SensorTab(QtWidgets.QWidget):
                 ("joystick", "#1 입력 · 슬라이드 가변저항 / 조이스틱"),
                 ("flame", "#2 BPW34 수광부 · MCP6022 TIA"),
                 ("emitter", "#1 광원 · D12 / PA6"),
+                ("rear", "#2 뒷차 상태 · 역방향 광 (D7 → #1 A2)"),
             )
         ):
             card = QtWidgets.QGroupBox(title)
@@ -125,3 +126,23 @@ class SensorTab(QtWidgets.QWidget):
         self.values["emitter"].setText(
             "\n".join(evidence) or "송신 참조 또는 광 수신 대기"
         )
+
+        rear = getattr(state, "rear", None)
+        if rear is None:
+            self.values["rear"].setText("#1이 역방향 프레임을 받기 전")
+        else:
+            code, speed_pct, _, reverse_seq, seen = rear
+            status_text = {
+                1: "주행 중 · 앞차 신호 수신",
+                2: "앞차 신호 끊김",
+                3: "정지 요청 (뒷차 B1)",
+            }.get(code, f"상태 코드 {code}")
+            speed_text = (
+                f"뒷차가 받은 속도 {speed_pct}%"
+                if speed_pct is not None
+                else "뒷차가 받은 속도 없음"
+            )
+            self.values["rear"].setText(
+                f"{status_text}\n{speed_text}\n"
+                f"역방향 프레임 {reverse_seq} · {self.age_label(now, seen)}"
+            )

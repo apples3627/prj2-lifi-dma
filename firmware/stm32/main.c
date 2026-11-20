@@ -146,12 +146,10 @@ static uint16_t slider_raw(void) { return (uint16_t)(slider_q4 >> 4); }
 static uint16_t speed_centre(unsigned percent) {
     return (uint16_t)(SLIDER_LOW + (percent * SLIDER_SPAN + 50u) / 100u);
 }
-/* Average the 8 PA0 samples of a half buffer, then a 1/4 IIR (~30 ms). */
-static void slider_update(const uint16_t *block) {
-    uint32_t sum = 0;
-    for (unsigned i = 0; i < 24; i += 3)
-        sum += block[i];
-    uint32_t sample_q4 = sum << 1; /* (sum / 8) << 4 */
+/* PA0 is sampled by ADC2 at 64 kS/s; adc_aux_sum holds the 256 samples of
+ * one half buffer (4 ms). Average them, then a 1/4 IIR (~16 ms). */
+static void slider_update(uint32_t sum256) {
+    uint32_t sample_q4 = sum256 >> 4; /* (sum / 256) << 4 */
     if (!slider_ready) {
         slider_q4 = sample_q4;
         slider_ready = true;
@@ -349,16 +347,43 @@ static void tx_poll(void) {
     was_emitting = true;
 }
 #endif
-#if NODE == 2
+#if NODE == 2 || defined(P2_DUAL_RX)
+/* Optical packet flag bit 3 marks the rear car's reverse frames (#2 -> #1).
+ * Each receiver drops frames of its own direction, e.g. its own laser seen
+ * through a reflection; the bit lives in the packet header, not the payload,
+ * so PRBS test payloads cannot set it by chance. */
+enum { OPTICAL_REVERSE = 8u };
 static p2_demod_t demod;
+static uint32_t candidate_id;
+#if NODE == 2
+/* Rear car status (#2 -> #1 over the D7 laser). */
+enum { REAR_DRIVING = 1, REAR_LINK_LOST = 2, REAR_STOP_REQUEST = 3 };
+enum { REAR_LINK_TIMEOUT_MS = 3500u, REAR_REPEAT_MS = 300u, REAR_KEEPALIVE_MS = 1000u };
+static uint32_t forward_ok_at, forward_seq, rear_seq, rear_sent_at, rear_button_changed;
+static uint16_t forward_speed = 0xffffu;
+static bool forward_seen, rear_stop, rear_repeat, rear_button_raw, rear_button_stable;
+static uint8_t rear_sent_status = 0xff, rear_packet[35], rear_payload[16];
+#endif
+#endif
+#if NODE == 2
 static uint16_t wave[256];
-static uint32_t wave_start, wave_id, scope_time, candidate_id, wave_sent_at;
+static uint32_t wave_start, wave_id, scope_time, wave_sent_at;
 static uint16_t wave_offset;
 static bool wave_active, wave_wait;
 static unsigned wave_retry;
 static p2_frame_t wave_frame;
+#endif
+#if NODE == 2 || defined(P2_DUAL_RX)
 static void demodulated(const uint8_t *body, uint32_t start, uint8_t spc, bool inverse, void *ctx) {
     (void)ctx;
+    bool reverse = (body[1] & OPTICAL_REVERSE) != 0;
+#if NODE == 2
+    if (reverse)
+        return;
+#else
+    if (!reverse)
+        return;
+#endif
     p2_frame_t f;
     frame_init(&f, P2_RX_CANDIDATE, 36);
     p2_put32(f.data, candidate_id++);
@@ -375,6 +400,56 @@ static void demodulated(const uint8_t *body, uint32_t start, uint8_t spc, bool i
         f.data[19 + i] = body[12 + i];
     f.data[35] = body[28];
     upstream(&f);
+#if NODE == 2
+    if (header && (status & 4u)) {
+        forward_ok_at = board_ms;
+        forward_seen = true;
+        forward_seq = p2_u32(body + 6);
+        /* Speed frames carry flag bit 13 in payload bytes 8..9, speed % in 2..3. */
+        if (!(body[1] & 2u) && (p2_u16(body + 12 + 8) & (1u << 13)))
+            forward_speed = p2_u16(body + 12 + 2);
+    }
+#endif
+}
+#endif
+#if NODE == 2
+/* B1 toggles a stop request; status goes out on change, 300 ms later, then
+ * every second, like the front car's speed frames. */
+static void rear_poll(void) {
+    bool raw = !(GPIOC->IDR & (1u << 13));
+    if (raw != rear_button_raw) {
+        rear_button_raw = raw;
+        rear_button_changed = board_ms;
+    }
+    if (board_ms - rear_button_changed >= 25u && raw != rear_button_stable) {
+        rear_button_stable = raw;
+        if (raw)
+            rear_stop = !rear_stop;
+    }
+    if (paused || command_pending || optical_busy())
+        return;
+    bool link = forward_seen && board_ms - forward_ok_at < REAR_LINK_TIMEOUT_MS;
+    uint8_t status = rear_stop ? REAR_STOP_REQUEST : link ? REAR_DRIVING : REAR_LINK_LOST;
+    bool changed = status != rear_sent_status;
+    uint32_t wait = rear_repeat ? REAR_REPEAT_MS : REAR_KEEPALIVE_MS;
+    if (!changed && board_ms - rear_sent_at < wait)
+        return;
+    rear_repeat = changed;
+    rear_sent_at = board_ms;
+    rear_sent_status = status;
+    /* [0..1] last received speed % (0xFFFF none), [2..3] status,
+     * [4..5] last forward optical seq, [10..11] reverse seq, [12..15] ms. */
+    p2_put16(rear_payload, link ? forward_speed : 0xffffu);
+    p2_put16(rear_payload + 2, status);
+    p2_put16(rear_payload + 4, (uint16_t)forward_seq);
+    p2_put16(rear_payload + 6, 0);
+    p2_put16(rear_payload + 8, 0);
+    p2_put16(rear_payload + 10, (uint16_t)rear_seq);
+    p2_put32(rear_payload + 12, board_ms);
+    p2_optical_packet(rear_packet, run_id, epoch, rear_seq, rate_id,
+                      (board_mode ? 1u : 0) | (amc ? 4u : 0) | OPTICAL_REVERSE, rear_payload);
+    optical_start(rear_packet, rate_id);
+    rear_seq++;
 }
 static void wave_poll(void) {
     if (paused || command_pending || !wave_active)
@@ -567,8 +642,12 @@ static void reset_epoch(void) {
 #ifdef PRJ2_TX_DRAW
     draw_pen_down = false;
 #endif
+#ifdef P2_DUAL_RX
+    p2_demod_init(&demod, rate_id);
+#endif
 #elif NODE == 2
     p2_demod_init(&demod, rate_id);
+    rear_sent_status = 0xff; /* resend status in the new epoch */
     wave_active = wave_wait = false;
     wave_id = 0;
     scope_time = board_ms;
@@ -824,7 +903,8 @@ static void process_frame(unsigned link, p2_frame_t *f) {
             confirmed++;
         }
     } else if (f->type == P2_RX_CANDIDATE) {
-        analyze_candidate(f);
+        if (f->source == 2) /* #1 reports the rear car's reverse frames */
+            analyze_candidate(f);
         if (!gateway_send(f)) {
             pending_candidate = *f;
             candidate_waiting = true;
@@ -986,7 +1066,7 @@ int main(void) {
     if (!board_init())
         board_error(1);
     cpu_previous = prj2_probe_snapshot();
-#if NODE == 2
+#if NODE == 2 || defined(P2_DUAL_RX)
     p2_demod_init(&demod, 0);
 #endif
     hello();
@@ -1006,11 +1086,21 @@ int main(void) {
         uint32_t first;
         if ((!command_pending || !local_started) && adc_half(block, &first)) {
 #if NODE == 1
+#ifdef P2_DUAL_RX
+            if (demod.index != first) {
+                p2_demod_init(&demod, rate_id);
+                demod.index = first;
+            }
+            p2_demod_samples(&demod, block, 256, demodulated, 0);
+            sensor[0] = (uint16_t)(adc_aux_sum >> 8);
+            sensor[1] = sensor[2] = 0; /* PA1/PC0 are not sampled in this build */
+            slider_update(adc_aux_sum);
+#else
             sensor[0] = block[21];
             sensor[1] = block[22];
             sensor[2] = block[23];
+#endif
 #if defined(PRJ2_TX_SPEED)
-            slider_update(block);
 #elif defined(PRJ2_TX_ON_INPUT)
             if (!axes_ready) {
                 center_x = sensor[0];
@@ -1051,6 +1141,7 @@ int main(void) {
         GPIOB->BSRR = board_mode ? (1u << 8) : (1u << (8 + 16));
 #elif NODE == 2
         wave_poll();
+        rear_poll();
 #else
         priority_poll();
         resume_poll();

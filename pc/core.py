@@ -295,6 +295,8 @@ class AppState:
         self.last_tx_reference = None
         self.joystick = None
         self.speed = None
+        self.rear = None
+        self.rear_frames = 0
         self.received_message = None
         self.drawing_frames = deque(maxlen=128)
         self.wave = None
@@ -341,6 +343,17 @@ class AppState:
         if f.type == RX_CANDIDATE and len(f.data) == 36:
             status = struct.unpack_from("<H", f.data, 16)[0]
             sensors = struct.unpack("<HHHhHHI", f.data[19:35])
+            if f.source == 1:
+                if status & 1 and status & 4:
+                    self.rear = (
+                        sensors[1],
+                        None if sensors[0] == 0xFFFF else sensors[0],
+                        sensors[2],
+                        sensors[5],
+                        now,
+                    )
+                    self.rear_frames += 1
+                return
             if f.source == 2 and status & 4:
                 self.last_optical_ok = now
                 if not status & 16 and f.data[18] == 16 and max(sensors[:2]) <= 4095:

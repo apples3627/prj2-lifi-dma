@@ -26,6 +26,10 @@ python -m pc.dashboard --port /dev/cu.usbmodemXXXX --baud 500000 --no-auto
 
 슬라이드 가변저항 배선(5V 구동, 10kΩ/15kΩ 분압)은 `docs/WIRING.md` 5절을 따른다.
 
+#### 뒷차 상태(역방향 광)
+
+#2의 D7에서 #1의 A2로 가는 역방향 광 링크로 뒷차가 상태를 알린다. #2의 파란 B1 버튼을 누르면 "정지 요청"이 토글된다. 센서 탭의 "#2 뒷차 상태 · 역방향 광 (D7 → #1 A2)" 카드에 상태(주행 중/앞차 신호 끊김/정지 요청), 뒷차가 받은 속도, 역방향 프레임 번호와 경과 시간이 표시된다. 업로드는 #1 `TX_ON_INPUT=speed sh scripts/flash_stm32.sh 1`, #2 `sh scripts/flash_stm32.sh 2`, #3 `sh scripts/flash_stm32.sh 3`이다. 이 기능은 #1 속도 빌드에서만 동작한다.
+
 #### 웹 시뮬레이터(Little Highway)
 
 데스크톱 Chrome/Edge에서 https://lifi-little-highway-ire.ireman0811.chatgpt.site/ 를 연다. 입력 모드를 "PRJ2 · 우노 USB"로 선택하고 "우노 USB 연결"을 눌러 Uno 포트를 고른다(500,000 baud). 앞차 속도는 #1의 유선 TX_REFERENCE에서, 뒷차 속도는 #2가 CRC를 통과한 광 프레임에서 가져오며 0~5V를 0~120 km/h로 표시한다. Uno 포트는 한 프로그램만 열 수 있으므로 PC 대시보드를 먼저 닫는다. 웹 페이지에서 DMA ON/OFF 같은 명령을 보내는 규칙은 [WEB_CONTROL.md](WEB_CONTROL.md)를 따른다.

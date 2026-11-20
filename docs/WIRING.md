@@ -59,7 +59,9 @@ Nucleo PB6은 GPIO CS이며 SPI hardware NSS PA4와 다르다. Uno D10은 반드
 | #1 | Encoder SW | PB10 / CN10-25 |
 | #1 | 레이저 driver(2N7000) gate 입력 — 아래 6절 | PA6 / CN10-13 / D12 |
 | #1 | 상태 RGB R/G/B | PB8 / CN10-3, PB9 / CN10-5, PB7 / CN7-21; 각 전류제한저항 |
+| #1 | 역방향 수신 BPW34 TIA 출력(두 번째 MCP6022 U1A OUT) — 6.3절, 속도 빌드 | PA4 / CN7-32 / A2 |
 | #2 | BPW34 수광부 출력(MCP6022 1번 핀, U1A OUT) — 아래 6절 | PA0 / CN7-28 / A0 |
+| #2 | 역방향 레이저(KY-008) 2N7000 gate 입력 — 6.3절 | PA8 / D7 |
 | #2 | 진단 출력→입력 점퍼 | PA6 / CN10-13 → PB7 / CN7-21 |
 | #3 | Photoresistor AO 또는3.3V 분압 중점 | PA0 / CN7-28 / A0 |
 | #3 | 모드 전환 | 보드 B1 USER 버튼 / PC13 |
@@ -129,6 +131,25 @@ Nucleo PB6은 GPIO CS이며 SPI hardware NSS PA4와 다르다. Uno D10은 반드
 - 어두울 때 레벨이 0V 레일에 붙으므로 #3의 OOK SNR 추정은 4 count 미만 표본을 clipping으로 보아 SNR이 N/A로 나올 때가 많다. BER/CRC/복조에는 영향이 없다(firmware slicer는 Manchester 이동 평균을 쓰므로 offset이 필요 없다). SNR이 필요하면 +IN(3번 핀)에 offset을 준다. 예: 3.3V에서 100kΩ/10kΩ 분압으로 약 0.3V를 만들고 1µF를 붙인다.
 - 주변광: BPW34는 넓은 파장에 반응하므로 수광부에 짧은 검은 튜브/후드를 씌운다. 남는 DC와 형광등·LED 조명의 100/120Hz 깜박임은 firmware slicer가 제거한다(STM32_IMPLEMENTATION 참조).
 - MCP6022는 3.3V 단일 전원에서 rail-to-rail 입출력이므로 출력이 PA0의 0~3.3V 범위를 넘지 않는다. 5V로 구동하지 않는다.
+
+### 6.3 역방향 링크 (뒷차 → 앞차)
+
+광 링크는 양방향이다. #1 = 앞차, #2 = 뒷차다. 기존 정방향(#1 D12/PA6 레이저 → #2 A0/PA0 BPW34 TIA) 배선은 그대로 두고 아래 두 부분을 추가한다.
+
+```
+ #2 (뒷차) 송신                              #1 (앞차) 수신
+ 5V ──── KY-008 S(+)                         BPW34 Cathode ─┬─ U1A −IN (2)
+         KY-008 (−) ── 2N7000 Drain                         └─ Rf 4.7kΩ ∥ Cf 1nF ─┬─ U1A OUT (1) ─ PA4 / A2 (CN7-32)
+ D7/PA8 ─ 100Ω ─┬─ 2N7000 Gate               BPW34 Anode ─ GND, U1A +IN (3) ─ GND
+                └─ 100kΩ ─ GND               U1B 미사용(6.2와 동일하게 처리), VDD 3V3 + 디커플링
+                2N7000 Source ─ GND
+```
+
+- #2 레이저 구동부는 6.1과 같은 부품·값이다(PA8 → 100Ω → gate, gate → 100kΩ → GND, source GND, drain → 레이저 −, 레이저 + → 5V). KY-008은 `S`를 5V에, `−`를 drain에 연결한다. KY-008을 GPIO에서 직접 구동하는 것은 권장하지 않는다(약 20~30 mA).
+- #1 수광부는 6.2와 같은 회로(단일단 MCP6022 U1A, Rf 4.7kΩ ∥ Cf 1nF, +IN GND, cathode → −IN, anode GND, U1B 정리)다. 앞차에 MCP6022를 하나 더 둔다(첫 번째는 뒷차에 있다).
+- 새 부품이 D12/A0이 아닌 D7/A2를 쓰는 이유: D12는 #1의 레이저 출력, A0는 #2의 수신 입력이라 이미 정방향 링크가 쓰는 핀이다.
+- #1 수신부는 속도 빌드(`TX_ON_INPUT=speed`)에만 있다. 이 빌드에서 #1은 PA4(수신기, ADC1)와 PA0(슬라이더, ADC2)을 64 kS/s로 동시 샘플링하며, PA1과 PC0(온도)은 샘플링하지 않는다(0으로 전송).
+- 정방향과 같은 전송 속도(Low/Mid/High)와 35 byte Manchester 패킷을 쓴다. 헤더 flags 비트 3(0x08)이 역방향 프레임 표시이며, 수신기는 자기 방향 프레임을 버린다.
 
 ## 7. 최초 전원 인가 순서
 

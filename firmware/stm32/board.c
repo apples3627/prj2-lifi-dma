@@ -3,6 +3,22 @@
 volatile uint32_t board_ms, adc_irq_total, adc_consumed, adc_overwrite, dma_errors, uart_errors,
     protocol_errors, transport_gaps;
 volatile uint16_t adc_samples[ADC_COUNT];
+#ifdef P2_DUAL_RX
+static volatile uint32_t adc_words[ADC_COUNT];
+uint32_t adc_aux_sum;
+#endif
+/* Laser emitter: #1 forward link on PA6 (TIM3_CH1, DMA ch3 on TIM3_UP);
+ * #2 reverse link on PA8 (TIM1_CH1, DMA ch6 on TIM1_CC3 at mid-chip,
+ * because TIM1_UP's channel 5 is USART1_RX on #2). */
+#if NODE == 2
+#define OPT_TIM TIM1
+#define OPT_DMA DMA1_Channel6
+#define OPT_DMA_CH 6u
+#else
+#define OPT_TIM TIM3
+#define OPT_DMA DMA1_Channel3
+#define OPT_DMA_CH 3u
+#endif
 uint8_t board_mode = 1;
 bool quiet_calibration;
 static uint16_t adc_len, adc_index;
@@ -269,7 +285,22 @@ static void uart_dma_irq(unsigned ch) {
 }
 void DMA1_Channel4_IRQHandler(void) { uart_dma_irq(4); }
 void DMA1_Channel5_IRQHandler(void) { uart_dma_irq(5); }
-void DMA1_Channel6_IRQHandler(void) { uart_dma_irq(6); }
+void DMA1_Channel6_IRQHandler(void) {
+#if NODE == 2
+    uint32_t s = DMA1->ISR;
+    DMA1->IFCR = DMA_IFCR_CGIF6;
+    if (s & DMA_ISR_TEIF6)
+        dma_errors++;
+    if (s & DMA_ISR_TCIF6) {
+        TIM1->DIER &= ~TIM_DIER_CC3DE;
+        DMA1_Channel6->CCR = 0;
+        finishing = true;
+        optical_end = DWT->CYCCNT + 2 * chip_ticks;
+    }
+#else
+    uart_dma_irq(6);
+#endif
+}
 void DMA1_Channel7_IRQHandler(void) { uart_dma_irq(7); }
 
 #if NODE == 3
@@ -464,10 +495,18 @@ void DMA1_Channel1_IRQHandler(void) {
 }
 void ADC1_2_IRQHandler(void) {
     if (ADC1->SR & ADC_SR_EOC) {
+#ifdef P2_DUAL_RX
+        uint32_t x = ADC1->DR; /* ADC2 result in bits 31..16 */
+#else
         uint16_t x = ADC1->DR;
+#endif
         if (!adc_running || board_mode)
             return;
+#ifdef P2_DUAL_RX
+        adc_words[adc_index++] = x;
+#else
         adc_samples[adc_index++] = x;
+#endif
         adc_irq_total++;
         if (adc_index == adc_len / 2)
             adc_completed(0);
@@ -507,10 +546,39 @@ void adc_stop(void) {
 void adc_start(uint8_t mode) {
     adc_stop();
     uint32_t p = irq_save();
-    adc_len = NODE == 1 ? 48 : NODE == 2 ? 512 : 32;
     adc_index = adc_pending = 0;
     adc_irq_total = adc_consumed = adc_overwrite = 0;
     adc_generation[0] = adc_generation[1] = 0;
+#ifdef P2_DUAL_RX
+    adc_len = 512;
+    ADC1->CR1 = 6u << 16; /* DUALMOD: regular simultaneous, ADC1 master */
+    ADC1->CR2 = ADC_CR2_ADON;
+    ADC1->SMPR1 = 0;
+    ADC1->SMPR2 = 5u << 12; /* PA4 = IN4, 55.5 cycles like #2 */
+    ADC1->SQR1 = 0;
+    ADC1->SQR2 = 0;
+    ADC1->SQR3 = 4u;
+    /* Slave: same length/sampling time, software trigger selected. */
+    ADC2->CR1 = 0;
+    ADC2->CR2 = ADC_CR2_ADON | (7u << 17) | ADC_CR2_EXTTRIG;
+    ADC2->SMPR1 = 0;
+    ADC2->SMPR2 = 5u; /* PA0 = IN0 */
+    ADC2->SQR1 = 0;
+    ADC2->SQR2 = 0;
+    ADC2->SQR3 = 0;
+    board_delay_us(5);
+    ADC2->CR2 |= ADC_CR2_RSTCAL;
+    if (!wait_mask(&ADC2->CR2, ADC_CR2_RSTCAL, false)) {
+        irq_restore(p);
+        board_error(12);
+    }
+    ADC2->CR2 |= ADC_CR2_CAL;
+    if (!wait_mask(&ADC2->CR2, ADC_CR2_CAL, false)) {
+        irq_restore(p);
+        board_error(13);
+    }
+#else
+    adc_len = NODE == 1 ? 48 : NODE == 2 ? 512 : 32;
     ADC1->CR1 = NODE == 1 ? ADC_CR1_SCAN : 0;
     ADC1->CR2 = ADC_CR2_ADON;
     ADC1->SMPR1 = 6u;
@@ -518,6 +586,7 @@ void adc_start(uint8_t mode) {
     ADC1->SQR1 = NODE == 1 ? (2u << 20) : 0;
     ADC1->SQR2 = 0;
     ADC1->SQR3 = NODE == 1 ? (1u << 5) | (10u << 10) : 0;
+#endif
     board_delay_us(5);
     ADC1->CR2 |= ADC_CR2_RSTCAL;
     if (!wait_mask(&ADC1->CR2, ADC_CR2_RSTCAL, false)) {
@@ -536,14 +605,21 @@ void adc_start(uint8_t mode) {
     t->DIER = 0;
     t->CCER = 0;
     if (NODE == 1) {
+#ifdef P2_DUAL_RX
+        t->PSC = 0;
+        t->ARR = 1124; /* 64 kS/s, same as #2 */
+        t->CCR2 = 562;
+        adc_period = 1125;
+#else
         t->PSC = 71;
         t->ARR = 999;
         t->CCR2 = 500;
+        adc_period = 24000;
+#endif
         /* PWM2 provides a rising internal OC2 edge at CCR2. PA1 stays analog. */
         t->CCMR1 = 7u << 12;
         t->CCER = TIM_CCER_CC2E;
         ADC1->CR2 |= 3u << 17;
-        adc_period = 24000;
     } else {
         t->PSC = NODE == 2 ? 0 : 71;
         t->ARR = NODE == 2 ? 1124 : 9999;
@@ -572,10 +648,16 @@ void adc_start(uint8_t mode) {
     prj2_dma_cursor_init(&adc_cursor, adc_len, adc_len, DWT->CYCCNT, adc_period);
     if (mode) {
         DMA1_Channel1->CPAR = (uint32_t)&ADC1->DR;
+#ifdef P2_DUAL_RX
+        DMA1_Channel1->CMAR = (uint32_t)adc_words;
+        uint32_t width = DMA_CCR_PSIZE_1 | DMA_CCR_MSIZE_1;
+#else
         DMA1_Channel1->CMAR = (uint32_t)adc_samples;
+        uint32_t width = DMA_CCR_PSIZE_0 | DMA_CCR_MSIZE_0;
+#endif
         DMA1_Channel1->CNDTR = adc_len;
-        DMA1_Channel1->CCR = DMA_CCR_MINC | DMA_CCR_CIRC | DMA_CCR_PSIZE_0 | DMA_CCR_MSIZE_0 |
-                             DMA_CCR_PL | DMA_CCR_HTIE | DMA_CCR_TCIE | DMA_CCR_TEIE | DMA_CCR_EN;
+        DMA1_Channel1->CCR = DMA_CCR_MINC | DMA_CCR_CIRC | width | DMA_CCR_PL | DMA_CCR_HTIE |
+                             DMA_CCR_TCIE | DMA_CCR_TEIE | DMA_CCR_EN;
         ADC1->CR2 |= ADC_CR2_DMA;
     } else
         ADC1->CR1 |= ADC_CR1_EOCIE;
@@ -620,8 +702,18 @@ bool adc_half(uint16_t *out, uint32_t *first) {
         return false;
     }
     uint32_t start = DWT->CYCCNT;
+#ifdef P2_DUAL_RX
+    uint32_t aux = 0;
+    for (unsigned i = 0; i < n; i++) {
+        uint32_t w = adc_words[half * n + i];
+        out[i] = (uint16_t)(w & 0x0fffu);
+        aux += (w >> 16) & 0x0fffu;
+    }
+    adc_aux_sum = aux;
+#else
     for (unsigned i = 0; i < n; i++)
         out[i] = adc_samples[half * n + i];
+#endif
     position = board_mode ? (adc_len - DMA1_Channel1->CNDTR) % adc_len : adc_index;
     if (position / n == half || generation != adc_generation[half] ||
         (uint32_t)(DWT->CYCCNT - start) >= n * adc_period) {
@@ -633,53 +725,82 @@ bool adc_half(uint16_t *out, uint32_t *first) {
     return true;
 }
 void optical_stop(void) {
-    if (NODE != 1)
-        return;
-    TIM3->DIER = 0;
-    TIM3->CR1 = 0;
-    DMA1_Channel3->CCR = 0;
-    TIM3->CCR1 = 0;
-    TIM3->EGR = TIM_EGR_UG;
-    TIM3->SR = 0;
-#ifdef PRJ2_TX_ON_INPUT
+#if NODE == 1 || NODE == 2
+    OPT_TIM->DIER = 0;
+    OPT_TIM->CR1 = 0;
+    OPT_DMA->CCR = 0;
+    OPT_TIM->CCR1 = 0;
+    OPT_TIM->EGR = TIM_EGR_UG;
+    OPT_TIM->SR = 0;
+#if NODE == 1 && defined(PRJ2_TX_ON_INPUT)
     GPIOA->BRR = 1u << 6;
     gpio_config(GPIOA, 6, 2);
 #endif
     emitting = finishing = false;
+#endif
 }
 bool optical_busy(void) { return emitting; }
 void optical_start(const uint8_t *packet, uint8_t rate) {
-    if (NODE != 1)
-        return;
+#if NODE == 1 || NODE == 2
     optical_stop();
     chip_ticks = 36000u >> (rate > 2 ? 0 : rate);
     p2_optical_chips(packet, chip_buffer, (uint16_t)chip_ticks);
-    TIM3->PSC = 0;
-    TIM3->ARR = chip_ticks - 1;
-    TIM3->CCMR1 = (6u << 4) | TIM_CCMR1_OC1PE;
-    TIM3->CCER = TIM_CCER_CC1E;
-    TIM3->CCR1 = chip_buffer[0];
-    TIM3->EGR = TIM_EGR_UG;
-    TIM3->SR = 0;
-    TIM3->CCR1 = chip_buffer[1];
-    TIM3->CNT = 0;
-#ifdef PRJ2_TX_ON_INPUT
+    OPT_TIM->PSC = 0;
+    OPT_TIM->ARR = chip_ticks - 1;
+    OPT_TIM->CCMR1 = (6u << 4) | TIM_CCMR1_OC1PE;
+    OPT_TIM->CCER = TIM_CCER_CC1E;
+#if NODE == 2
+    TIM1->CCMR2 = 0; /* CC3: frozen compare, no pin (PA10 stays USART1_RX) */
+    TIM1->CCR3 = chip_ticks / 2u;
+    TIM1->BDTR = TIM_BDTR_MOE;
+#endif
+    OPT_TIM->CCR1 = chip_buffer[0];
+    OPT_TIM->EGR = TIM_EGR_UG;
+    OPT_TIM->SR = 0;
+    OPT_TIM->CNT = 0;
+#if NODE == 1 && defined(PRJ2_TX_ON_INPUT)
     gpio_config(GPIOA, 6, 11);
 #endif
-    chip_index = 2;
+    /* Preload for the next chip. #1's TIM3_UP request (and both IRQ paths)
+     * fires at the end of a chip, so chip 1 is preloaded here. #2's CC3
+     * request fires mid-chip and itself writes chip 1 during chip 0. */
+    unsigned next = 1;
+    if (NODE == 1 || !board_mode) {
+        OPT_TIM->CCR1 = chip_buffer[1];
+        next = 2;
+    }
+    chip_index = (uint16_t)next;
     emitting = true;
     if (board_mode) {
-        DMA1_Channel3->CCR = 0;
-        DMA1->IFCR = DMA_IFCR_CGIF3;
-        DMA1_Channel3->CPAR = (uint32_t)&TIM3->CCR1;
-        DMA1_Channel3->CMAR = (uint32_t)&chip_buffer[2];
-        DMA1_Channel3->CNDTR = P2_OPTICAL_CHIPS - 2;
-        DMA1_Channel3->CCR = DMA_CCR_DIR | DMA_CCR_MINC | DMA_CCR_PSIZE_0 | DMA_CCR_MSIZE_0 |
-                             DMA_CCR_PL | DMA_CCR_TCIE | DMA_CCR_TEIE | DMA_CCR_EN;
-        TIM3->DIER = TIM_DIER_UDE;
+        OPT_DMA->CCR = 0;
+        DMA1->IFCR = 15u << ((OPT_DMA_CH - 1u) * 4u);
+        OPT_DMA->CPAR = (uint32_t)&OPT_TIM->CCR1;
+        OPT_DMA->CMAR = (uint32_t)&chip_buffer[next];
+        OPT_DMA->CNDTR = P2_OPTICAL_CHIPS - next;
+        OPT_DMA->CCR = DMA_CCR_DIR | DMA_CCR_MINC | DMA_CCR_PSIZE_0 | DMA_CCR_MSIZE_0 |
+                       DMA_CCR_PL | DMA_CCR_TCIE | DMA_CCR_TEIE | DMA_CCR_EN;
+        OPT_TIM->DIER = NODE == 2 ? TIM_DIER_CC3DE : TIM_DIER_UDE;
     } else
-        TIM3->DIER = TIM_DIER_UIE;
-    TIM3->CR1 = TIM_CR1_ARPE | TIM_CR1_CEN;
+        OPT_TIM->DIER = TIM_DIER_UIE;
+    OPT_TIM->CR1 = TIM_CR1_ARPE | TIM_CR1_CEN;
+#else
+    (void)packet;
+    (void)rate;
+#endif
+}
+void TIM1_UP_IRQHandler(void) {
+#if NODE == 2
+    if (TIM1->SR & TIM_SR_UIF) {
+        TIM1->SR = ~TIM_SR_UIF;
+        if (chip_index < P2_OPTICAL_CHIPS)
+            TIM1->CCR1 = chip_buffer[chip_index++];
+        else {
+            TIM1->DIER = 0;
+            finishing = true;
+            optical_end = DWT->CYCCNT + chip_ticks;
+        }
+    }
+#endif
 }
 void TIM3_IRQHandler(void) {
 #if NODE == 3
@@ -755,6 +876,22 @@ bool board_init(void) {
     }
     if (NODE == 2)
         gpio_config(GPIOA, 6, 11);
+#ifdef P2_DUAL_RX
+    RCC->APB2ENR |= RCC_APB2ENR_ADC2EN;
+    gpio_config(GPIOA, 4, 0); /* A2: rear-car BPW34 TIA output */
+#endif
+#if NODE == 2
+    /* D7 / PA8: rear-car laser driver gate (TIM1_CH1), idle low. */
+    RCC->APB2ENR |= RCC_APB2ENR_TIM1EN;
+    GPIOA->BRR = 1u << 8;
+    gpio_config(GPIOA, 8, 11);
+    TIM1->CCMR1 = (6u << 4) | TIM_CCMR1_OC1PE;
+    TIM1->CCER = TIM_CCER_CC1E;
+    TIM1->BDTR = TIM_BDTR_MOE;
+    optical_stop();
+    NVIC_SetPriority(TIM1_UP_IRQn, 1);
+    NVIC_EnableIRQ(TIM1_UP_IRQn);
+#endif
 #if NODE == 3
     RCC->APB1ENR |= RCC_APB1ENR_USART3EN;
     RCC->APB2ENR |= RCC_APB2ENR_SPI1EN;
