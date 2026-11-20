@@ -14,7 +14,7 @@
 
 ## 기능
 
-- #1: Joystick/온도 ADC scan, encoder 입력, 2N7000으로 구동하는 레이저 Manchester OOK 광 송신, 원본 기준 데이터 전달.
+- #1: 슬라이드 가변저항 속도 입력(`TX_ON_INPUT=speed`, 변화 시에만 광 프레임 송신, B1 정지)/온도 ADC scan, encoder 입력, 2N7000으로 구동하는 레이저 Manchester OOK 광 송신, 원본 기준 데이터 전달.
 - #2: BPW34 포토다이오드 + MCP6022 TIA 수광부, 타이머 기반64 kS/s ADC, DMA circular 또는 EOC IRQ, 주변광 보상 Manchester 복조·CRC, 연속256점 파형 snapshot.
 - #3: UART 두 링크 통합, 원본/수신 BER·프레임 누락, Q15 FFT256, OOK SNR 추정, 주변광 ADC,3단계 적응형 속도.
 - Uno: SPI slave와 PC 전용 USART0 500 kbaud 사이의 비차단 링버퍼 브릿지.

@@ -79,9 +79,54 @@ static bool was_emitting;
 static int16_t encoder_count;
 static uint8_t encoder_previous;
 #ifdef PRJ2_TX_ON_INPUT
+#ifndef PRJ2_TX_SPEED
 static bool axes_ready;
 static uint16_t center_x, center_y;
-#ifdef PRJ2_TX_DRAW
+#endif
+#if defined(PRJ2_TX_SPEED)
+/* Slide potentiometer (ELB030638) wiper on PA0 sets the car speed 0..100 %.
+ * A frame is sent only when the speed changes, once more after the slider
+ * settles, and when B1 latches STOP. Payload: [0..1] filtered slider ADC,
+ * [2..3] speed %, flags SPEED_FRAME/SPEED_STOP, message code 5 while stopped. */
+enum { SPEED_FRAME = 1u << 13, SPEED_STOP = 1u << 14, DRIVE_STOP = 5 };
+enum { SLIDER_LOW = 60u, SLIDER_SPAN = 3975u, SLIDER_HYSTERESIS = 12u, SPEED_REPEAT_MS = 300u };
+static uint32_t slider_q4;        /* IIR-filtered slider ADC, Q4 */
+static bool slider_ready, speed_stopped, speed_repeat;
+static uint8_t speed = 0xff, sent_speed = 0xff, stop_speed;
+static bool sent_stopped;
+static uint32_t speed_sent_at;
+
+static uint16_t slider_raw(void) { return (uint16_t)(slider_q4 >> 4); }
+static uint16_t speed_centre(unsigned percent) {
+    return (uint16_t)(SLIDER_LOW + (percent * SLIDER_SPAN + 50u) / 100u);
+}
+/* Average the 8 PA0 samples of a half buffer, then a 1/4 IIR (~30 ms). */
+static void slider_update(const uint16_t *block) {
+    uint32_t sum = 0;
+    for (unsigned i = 0; i < 24; i += 3)
+        sum += block[i];
+    uint32_t sample_q4 = sum << 1; /* (sum / 8) << 4 */
+    if (!slider_ready) {
+        slider_q4 = sample_q4;
+        slider_ready = true;
+    } else
+        slider_q4 = (uint32_t)((int32_t)slider_q4 + ((int32_t)sample_q4 - (int32_t)slider_q4) / 4);
+    unsigned raw = slider_raw();
+    unsigned target = raw <= SLIDER_LOW                 ? 0u
+                      : raw >= SLIDER_LOW + SLIDER_SPAN ? 100u
+                                                        : ((raw - SLIDER_LOW) * 100u + SLIDER_SPAN / 2u) / SLIDER_SPAN;
+    if (speed > 100u) {
+        speed = (uint8_t)target;
+        return;
+    }
+    /* Leave the current 1 % step only past its edge plus hysteresis. */
+    unsigned centre = speed_centre(speed);
+    unsigned limit = SLIDER_SPAN / 200u + SLIDER_HYSTERESIS;
+    unsigned delta = raw > centre ? raw - centre : centre - raw;
+    if (target != speed && (delta > limit || target == 0u || target == 100u))
+        speed = (uint8_t)target;
+}
+#elif defined(PRJ2_TX_DRAW)
 enum { DRAW_FRAME = 1u << 11, DRAW_PEN_DOWN = 1u << 12 };
 static uint16_t draw_x, draw_y;
 static bool draw_pen_down;
@@ -106,7 +151,7 @@ static uint8_t joystick_direction(void) {
         return x < 0 ? DRIVE_LEFT : DRIVE_RIGHT;
     return y < 0 ? DRIVE_REVERSE : DRIVE_FORWARD;
 }
-#endif
+#endif /* PRJ2_TX_SPEED / PRJ2_TX_DRAW */
 
 static uint8_t raw_buttons, stable_buttons, pending_buttons;
 static uint32_t buttons_changed;
@@ -151,7 +196,34 @@ static void tx_poll(void) {
     }
     uint16_t buttons = ((GPIOC->IDR & (1u << 1)) ? 0 : 1) |
                        ((GPIOB->IDR & (1u << 10)) ? 0 : 2);
-#if defined(PRJ2_TX_DRAW)
+    uint16_t field0 = sensor[0], field1 = sensor[1];
+#if defined(PRJ2_TX_SPEED)
+    poll_tx_buttons(board_ms, (GPIOC->IDR & (1u << 13)) ? 0 : 4);
+    if (paused || command_pending) {
+        pending_buttons = 0;
+        return;
+    }
+    if (!slider_ready || speed > 100u || optical_busy())
+        return;
+    if (pending_buttons & 4u) {
+        speed_stopped = true;
+        stop_speed = speed;
+    } else if (speed_stopped && (speed > stop_speed + 2u || speed + 2u < stop_speed))
+        speed_stopped = false; /* moving the slider by 3 % or more resumes */
+    pending_buttons = 0;
+    bool changed = speed != sent_speed || speed_stopped != sent_stopped;
+    bool repeat = !changed && speed_repeat && board_ms - speed_sent_at >= SPEED_REPEAT_MS;
+    if (!changed && !repeat)
+        return;
+    speed_repeat = changed; /* one confirmation frame after the slider settles */
+    if (changed)
+        speed_sent_at = board_ms;
+    sent_speed = speed;
+    sent_stopped = speed_stopped;
+    field0 = slider_raw();
+    field1 = speed_stopped ? 0u : speed;
+    buttons = SPEED_FRAME | (speed_stopped ? SPEED_STOP | ((uint16_t)DRIVE_STOP << 8) : 0u);
+#elif defined(PRJ2_TX_DRAW)
     poll_tx_buttons(board_ms, buttons & 1u);
     if (paused || command_pending || test_pattern) {
         pending_buttons = 0;
@@ -205,8 +277,8 @@ static void tx_poll(void) {
     if (test_pattern)
         p2_prbs_payload(tx_payload, optical_seq);
     else {
-        p2_put16(tx_payload, sensor[0]);
-        p2_put16(tx_payload + 2, sensor[1]);
+        p2_put16(tx_payload, field0);
+        p2_put16(tx_payload + 2, field1);
         p2_put16(tx_payload + 4, sensor[2]);
         p2_put16(tx_payload + 6, (uint16_t)encoder_count);
         p2_put16(tx_payload + 8, buttons);
@@ -825,7 +897,9 @@ int main(void) {
             sensor[0] = block[21];
             sensor[1] = block[22];
             sensor[2] = block[23];
-#ifdef PRJ2_TX_ON_INPUT
+#if defined(PRJ2_TX_SPEED)
+            slider_update(block);
+#elif defined(PRJ2_TX_ON_INPUT)
             if (!axes_ready) {
                 center_x = sensor[0];
                 center_y = sensor[1];

@@ -8,6 +8,12 @@ $(error TX_ON_INPUT=1 requires NODE=1)
 endif
 OUT := $(OUT)-input-tx
 TX_FLAGS := -DPRJ2_TX_ON_INPUT=1
+else ifeq ($(TX_ON_INPUT),speed)
+ifneq ($(NODE),1)
+$(error TX_ON_INPUT=speed requires NODE=1)
+endif
+OUT := $(OUT)-speed-tx
+TX_FLAGS := -DPRJ2_TX_ON_INPUT=1 -DPRJ2_TX_SPEED=1
 else ifeq ($(TX_ON_INPUT),draw)
 ifneq ($(NODE),1)
 $(error TX_ON_INPUT=draw requires NODE=1)

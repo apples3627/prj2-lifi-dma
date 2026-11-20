@@ -18,7 +18,7 @@ class SensorTab(QtWidgets.QWidget):
         self.message = QtWidgets.QLabel("메시지 수신 대기")
         self.message.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
         self.message.setStyleSheet("font-size: 38px; font-weight: bold")
-        self.message_info = QtWidgets.QLabel("스틱 방향으로 이동 · 스틱 클릭으로 정지")
+        self.message_info = QtWidgets.QLabel("슬라이더로 속도 조절 · B1으로 정지")
         self.message_info.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
         message_box.addWidget(self.message)
         message_box.addWidget(self.message_info)
@@ -26,7 +26,7 @@ class SensorTab(QtWidgets.QWidget):
         for index, (key, title) in enumerate(
             (
                 ("light", "#3 조도 센서"),
-                ("joystick", "#1 조이스틱"),
+                ("joystick", "#1 입력 · 슬라이드 가변저항 / 조이스틱"),
                 ("flame", "#2 BPW34 수광부 · MCP6022 TIA"),
                 ("emitter", "#1 광원 · D12 / PA6"),
             )
@@ -59,7 +59,16 @@ class SensorTab(QtWidgets.QWidget):
         )
 
     def update_readings(self, state, metrics, now):
-        if state.received_message is not None:
+        speed = getattr(state, "speed", None)
+        if speed is not None and (
+            state.received_message is None or speed[4] >= state.received_message[2]
+        ):
+            percent, _, stop, seq, received = speed
+            self.message.setText("정지" if stop else f"속도 {percent}%")
+            self.message_info.setText(
+                f"마지막 수신 · 프레임 {seq} · CRC OK · {max(0, now - received):.1f}초 전"
+            )
+        elif state.received_message is not None:
             code, seq, received = state.received_message
             self.message.setText(DRIVE_MESSAGES[code])
             self.message_info.setText(
@@ -74,7 +83,14 @@ class SensorTab(QtWidgets.QWidget):
         else:
             self.values["light"].setText("#3 조도 데이터 대기")
 
-        if state.joystick is not None:
+        if speed is not None:
+            percent, raw, stop, _, seen = speed
+            self.values["joystick"].setText(
+                f"속도 {percent}% · 슬라이더 ADC {raw} / 4095\n"
+                + ("B1 정지 유지\n" if stop else "")
+                + f"광 복조 CRC OK · {self.age_label(now, seen)}"
+            )
+        elif state.joystick is not None:
             x, y, pressed, seen = state.joystick
             self.values["joystick"].setText(
                 f"X {x} / 4095    Y {y} / 4095\n"
@@ -83,8 +99,8 @@ class SensorTab(QtWidgets.QWidget):
             )
         if state.payload and state.payload["status"] & 16:
             self.values["joystick"].setText("PRBS 시험 중 · 조이스틱 값 대기")
-        elif state.joystick is None:
-            self.values["joystick"].setText("CRC를 통과한 센서 프레임 대기")
+        elif state.joystick is None and speed is None:
+            self.values["joystick"].setText("CRC를 통과한 #1 입력 프레임 대기")
 
         if state.wave is not None:
             _, samples, meta = state.wave

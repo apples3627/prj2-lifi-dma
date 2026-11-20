@@ -294,6 +294,7 @@ class AppState:
         self.last_optical_ok = None
         self.last_tx_reference = None
         self.joystick = None
+        self.speed = None
         self.received_message = None
         self.drawing_frames = deque(maxlen=128)
         self.wave = None
@@ -343,12 +344,22 @@ class AppState:
             if f.source == 2 and status & 4:
                 self.last_optical_ok = now
                 if not status & 16 and f.data[18] == 16 and max(sensors[:2]) <= 4095:
-                    self.joystick = (*sensors[:2], bool(sensors[4] & 1), now)
-                    if sensors[4] & (1 << 11):
+                    if sensors[4] & 0x2000:
                         seq = struct.unpack_from("<I", f.data, 4)[0]
-                        self.drawing_frames.append(
-                            (f.run, f.epoch, seq, *sensors[:2], sensors[4])
+                        self.speed = (
+                            sensors[1],
+                            sensors[0],
+                            bool(sensors[4] & 0x4000),
+                            seq,
+                            now,
                         )
+                    else:
+                        self.joystick = (*sensors[:2], bool(sensors[4] & 1), now)
+                        if sensors[4] & (1 << 11):
+                            seq = struct.unpack_from("<I", f.data, 4)[0]
+                            self.drawing_frames.append(
+                                (f.run, f.epoch, seq, *sensors[:2], sensors[4])
+                            )
                     code = (sensors[4] >> 8) & 7
                     if 1 <= code <= 5:
                         seq = struct.unpack_from("<I", f.data, 4)[0]

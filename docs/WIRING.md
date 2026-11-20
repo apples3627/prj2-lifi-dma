@@ -51,10 +51,9 @@ Nucleo PB6은 GPIO CS이며 SPI hardware NSS PA4와 다르다. Uno D10은 반드
 
 | 보드 | 센서 신호 | MCU / 헤더 |
 |---|---|---|
-| #1 | Joystick VRx | PA0 / CN7-28 / A0 |
-| #1 | Joystick VRy | PA1 / CN7-30 / A1 |
+| #1 | Slide pot ELB030638 wiper(OTA/출력) | PA0 / CN7-28 / A0 |
+| #1 | Slide pot VCC → 3.3V(3V3 핀), GND → GND | 3V3 / GND |
 | #1 | Analog temp AO | PC0 / CN7-38 / A5 기본 경로 |
-| #1 | Joystick SW | PC1 / CN7-36 / A4 기본 경로 |
 | #1 | Encoder A/CLK | PB0 / CN7-34 |
 | #1 | Encoder B/DT | PB1 / CN10-24 |
 | #1 | Encoder SW | PB10 / CN10-25 |
@@ -64,6 +63,8 @@ Nucleo PB6은 GPIO CS이며 SPI hardware NSS PA4와 다르다. Uno D10은 반드
 | #2 | 진단 출력→입력 점퍼 | PA6 / CN10-13 → PB7 / CN7-21 |
 | #3 | Photoresistor AO 또는3.3V 분압 중점 | PA0 / CN7-28 / A0 |
 | #3 | 모드 전환 | 보드 B1 USER 버튼 / PC13 |
+
+슬라이드 가변저항(ELB030638)은 5V로 구동하지 않는다(ADC 입력은 0~3.3V). 출력이 두 개인 모듈이면 하나만 사용한다. PA1(A1)과 PC1(A4)은 비워 둔다.
 
 온도 센서는 회로/저항값이 확인될 때까지 ADC raw값으로 표시한다. 광 링크는 **레이저 → BPW34 포토다이오드 + MCP6022 TIA**를 기본 구성으로 한다. 이전 Flame(KY-026) 모듈은 LM393 보드의 느린 응답과 주변광 포화 때문에 더 이상 사용하지 않는다.
 
