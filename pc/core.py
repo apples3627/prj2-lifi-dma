@@ -311,7 +311,7 @@ class AppState:
         self.payload = None
         self.errors = []
         self.mode = 1
-        self.rate = 0
+        self.rate = 2  # boards start at High (4 kbit/s)
         self.amc = False
         self.phase = "startup"
         self.trial = -1

@@ -86,7 +86,9 @@ payload `<IBBH`: command_id, state, reason, applied_epoch.
 1. **SET_TEST mode=1**: PRBS 시험 패턴 송신. 속도 입력 #1도 이 동안은 프레임을 쉬지 않고 연속 송신하므로 BER 표본이 충분하다. 시험 중에는 속도 프레임을 보내지 않아 속도 표시는 3.5초 뒤 비게 된다.
 2. **CALIBRATE** 한 번: 각 노드의 idle 기준값을 잰다. 이후 METRICS validity bit4(16)가 켜지면 기준이 안정적이다.
 3. 모드마다 반복: **SET_MODE mode=0 또는 1** → APPLIED 후 1~2초 버림 → 5초 이상 METRICS 수집. 순서 효과를 줄이려면 OFF→ON→ON→OFF처럼 번갈아 한다.
-4. **SET_TEST mode=0**: 속도 제어로 돌아간다. #1은 1초 안에 현재 속도를 다시 보낸다.
+4. **SET_TEST mode=0**: 속도 제어로 돌아간다. #1은 곧바로(연속 송신이 기본이므로 한 프레임 안에, `TX_INTERVAL_MS=1000` 빌드면 1초 안에) 현재 속도를 다시 보낸다.
+
+> 기본 광 속도는 High(4 kbit/s, 프레임 72 ms)이고 #1은 프레임을 연속 송신하므로(`TX_INTERVAL_MS` 기본 0) TX_REFERENCE와 RX_CANDIDATE는 초당 약 14개씩 들어온다. 웹은 그 빈도를 전제로 갱신한다. 속도는 SET_RATE로 바꿀 수 있다.
 
 ### METRICS (type 0x30, 노드마다 1초에 한 쌍)
 

@@ -15,7 +15,7 @@ class SimTransport:
         self.parser = StreamParser()
         self.out = bytearray()
         self.mode = 1
-        self.rate = 0
+        self.rate = 2
         self.run = 1
         self.epoch = 0
         self.seq = {}

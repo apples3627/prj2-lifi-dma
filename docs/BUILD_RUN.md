@@ -82,6 +82,17 @@ sh scripts/flash_stm32.sh 2 ACTUAL_STLINK_SERIAL
 
 #1 펌웨어는 앞차(기본 80 km/h 주행, 슬라이드 가변저항 = 브레이크 페달) 빌드 하나뿐이다. 감속/가속 상수 `FRONT_DECEL`(기본 50 %/s)·`FRONT_ACCEL`(기본 12 %/s)은 빌드 옵션이 아니라 firmware/stm32/main.c의 상수다. `sh scripts/flash_stm32.sh 1`로 업로드한다(`TX_ON_INPUT=speed sh scripts/flash_stm32.sh 1`도 계속 허용되지만 다른 값은 오류다).
 
+광 링크 빌드 옵션(환경 변수, 값을 바꾸면 다시 빌드):
+
+```sh
+DEFAULT_RATE=0 sh scripts/flash_stm32.sh 1   # 부팅 시 광 속도(0 Low 1 kbit/s, 1 Mid 2 kbit/s, 2 High 4 kbit/s; 기본 2 High). #2, #3도 같은 값으로 올린다
+DEFAULT_RATE=0 sh scripts/flash_stm32.sh 2
+DEFAULT_RATE=0 sh scripts/flash_stm32.sh 3
+TX_INTERVAL_MS=1000 sh scripts/flash_stm32.sh 1   # #1 송신 간격(기본 0 = 프레임 연속 송신; 1000 = 변화 시 + 300 ms 반복 + 1초 keep-alive)
+```
+
+세 보드의 `DEFAULT_RATE`는 반드시 같아야 한다. 속도는 PC/웹(SET_RATE)에서 바꿀 수 있고 대시보드 기본 상태도 High다. 기본값이 High(프레임 72 ms)인 이유와 CPU 여유는 [STM32_IMPLEMENTATION.md](STM32_IMPLEMENTATION.md)를 참고한다. 수신 레이저 진폭이 약하면 CRC/bit 오류가 많이 나므로 레이저를 정렬(contrast 1000 이상)한 뒤 BER을 판단한다.
+
 #2 브레이크(드라이버 내장 모듈, [WIRING.md](WIRING.md) 6.4)는 환경 변수로 빌드 옵션을 준다. 값을 바꾸면 강제로 다시 빌드한다.
 
 ```sh

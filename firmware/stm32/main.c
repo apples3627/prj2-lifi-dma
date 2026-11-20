@@ -2,7 +2,12 @@
 #include "prj2_metrics.h"
 #include "prj2_signal.h"
 static uint16_t run_id = 1, epoch;
-static uint8_t rate_id, test_pattern, amc;
+/* Optical bit rate at power-up: 0 Low 1, 1 Mid 2, 2 High 4 kbit/s. High
+ * keeps each frame at 72 ms; all three boards must use the same value. */
+#ifndef P2_DEFAULT_RATE
+#define P2_DEFAULT_RATE 2
+#endif
+static uint8_t rate_id = P2_DEFAULT_RATE, test_pattern, amc;
 static bool paused;
 static uint32_t sequences[128], last_hello, last_metrics, scope_skipped, window_id;
 static prj2_cpu_window_t baseline;
@@ -143,7 +148,14 @@ static bool was_emitting;
  * while stopped), [10..11] seq, [12..15] ms. */
 enum { SPEED_FRAME = 1u << 13, SPEED_STOP = 1u << 14, BRAKE_FIELDS = 1u << 15, DRIVE_STOP = 5 };
 enum { SLIDER_LOW = 60u, SLIDER_SPAN = 3640u, SLIDER_HYSTERESIS = 12u, PEDAL_DEADBAND = 2u };
-enum { SPEED_REPEAT_MS = 300u, SPEED_KEEPALIVE_MS = 1000u, DRIVE_FULL = 1000000u };
+/* TX_INTERVAL_MS: longest pause between frames when nothing changes.
+ * 0 (default) = frames back to back, so the laser looks steadily lit
+ * instead of blinking once a second, and the rear car gets ~14 updates/s
+ * at High. */
+#ifndef TX_INTERVAL_MS
+#define TX_INTERVAL_MS 0
+#endif
+enum { SPEED_REPEAT_MS = 300u, SPEED_KEEPALIVE_MS = TX_INTERVAL_MS, DRIVE_FULL = 1000000u };
 static uint32_t slider_q4; /* IIR-filtered slider ADC, Q4 */
 static bool slider_ready, speed_stopped, speed_repeat, sent_stopped;
 static uint8_t speed = 0xff, stop_speed; /* "speed" = pedal position 0..100 % */
@@ -263,7 +275,8 @@ static void tx_poll(void) {
         uint8_t drive_pct = (uint8_t)((drive_u + 5000u) / 10000u);
         bool changed = pedal != sent_pedal || drive_pct != sent_drive_pct ||
                        speed_stopped != sent_stopped;
-        uint32_t wait = speed_repeat ? SPEED_REPEAT_MS : SPEED_KEEPALIVE_MS;
+        uint32_t wait = speed_repeat && SPEED_REPEAT_MS < SPEED_KEEPALIVE_MS ? SPEED_REPEAT_MS
+                                                                             : SPEED_KEEPALIVE_MS;
         if (!changed && board_ms - speed_sent_at < wait)
             return;
         speed_repeat = changed; /* quick confirmation after a change, then keep-alive */
@@ -1320,7 +1333,7 @@ int main(void) {
         board_error(1);
     cpu_previous = prj2_probe_snapshot();
 #if NODE == 2
-    p2_demod_init(&demod, 0);
+    p2_demod_init(&demod, rate_id);
 #endif
     hello();
     for (;;) {

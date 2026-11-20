@@ -206,6 +206,6 @@ BRAKE_PULSE_US=200 sh scripts/flash_stm32.sh 2   # STP 펄스 폭(기본 50 µs)
 3. #3↔Uno만 먼저 연결해 PC에 gateway/analyzer 상태가 도착하는지 확인한다.
 4. #1/#2를 연결해 네 source의 HELLO가 나타나는지 확인한다.
 5. BPW34 출력(PA0)의 dark ≈0V, 레이저 ON 레벨과 포화 여부를 확인한 후 레이저 모듈을 PA6에 연결한다.
-6. Low 속도에서 payload/CRC/BER를 확인하고 Mid/High로 올린다. auto compare는 이 기본 확인 후 실행한다.
+6. 기본 속도는 High(4 kbit/s)다. payload/CRC/BER는 레이저를 정렬(contrast 1000 이상)한 뒤 확인하고, 약하면 `DEFAULT_RATE=0`(Low)로 올려 확인한다. auto compare는 이 기본 확인 후 실행한다.
 
 상세 부품·DMA 배정과 공식 문서 링크는 `STEP1_HARDWARE_PROTOCOL.md`를 참고한다. 프로그램 명령은 `BUILD_RUN.md`, 각 구현의 제한은 STM32/Uno/PC 문서에 적는다.
